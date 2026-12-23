@@ -34,6 +34,12 @@ export const api = {
   put: (p, b = {}) => request('PUT', p, b),
   del: (p) => request('DELETE', p),
   upload: (p, formData) => request('POST', p, formData, true),
+  /** Fetch a protected binary (e.g. a student photo) as a Blob, sending the auth header. */
+  async blob(path) {
+    const res = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    if (!res.ok) throw new ApiError('Not available', res.status);
+    return res.blob();
+  },
   /** Download a protected file (CSV exports, receipts, question papers) */
   async download(path, filename) {
     const res = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });

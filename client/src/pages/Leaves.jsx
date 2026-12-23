@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Check, X } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -9,7 +10,7 @@ import { fdate, today } from '../lib/format.js';
 
 export default function Leaves() {
   const { user } = useAuth(); const { child } = useChild(); const toast = useToast();
-  const family = user.role === 'parent' || user.role === 'student'; const [tab, setTab] = useState('pending');
+  const family = user.role === 'parent' || user.role === 'student'; const [tab, setTab] = usePageTab('leaves', 'pending');
   const { data, loading, reload } = useFetch(`/leaves${!family && tab !== 'all' ? `?status=${tab}` : ''}`);
   const [form, setForm] = useState(null); const [decide, setDecide] = useState(null);
   const rows = (data?.rows || []).filter((r) => !family || !child || r.student_id === child.id);

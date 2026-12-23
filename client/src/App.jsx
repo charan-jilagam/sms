@@ -1,10 +1,11 @@
-import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, useEffect } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './lib/auth.jsx';
 import { ChildProvider } from './lib/child.jsx';
 import Layout from './components/Layout.jsx';
 import { Loading } from './components/ui.jsx';
 import Login from './pages/Login.jsx';
+import ResetPassword from './pages/ResetPassword.jsx';
 
 const P = (f) => lazy(f);
 const Dashboard = P(() => import('./pages/Dashboard.jsx'));
@@ -33,6 +34,7 @@ const Approvals = P(() => import('./pages/Approvals.jsx'));
 const System = P(() => import('./pages/System.jsx'));
 const Notifications = P(() => import('./pages/Notifications.jsx'));
 const Profile = P(() => import('./pages/Profile.jsx'));
+const Admissions = P(() => import('./pages/Admissions.jsx'));
 
 const ALL = ['admin', 'teacher', 'finance', 'parent', 'student', 'driver'];
 const STAFF = ['admin', 'teacher'];
@@ -45,19 +47,43 @@ function Guard({ roles = ALL, children }) {
 }
 const R = (path, el, roles) => <Route path={path} element={<Guard roles={roles}>{el}</Guard>} />;
 
+// Pages that work without signing in.
+const PUBLIC_PATHS = ['/forgot-password', '/reset-password'];
+
+/**
+ * Home page. The first time a browser tab opens the app, it resumes the page the user was last on
+ * (per account), so reopening the ERP starts where they left off. It only happens once per tab session,
+ * so clicking "Dashboard" later always goes to the dashboard.
+ */
+function HomeOrResume() {
+  const { user } = useAuth();
+  const key = `erp_last_path:${user.id}`;
+  let resumeTo = null;
+  try {
+    if (sessionStorage.getItem('erp_resumed') !== '1') {
+      const last = localStorage.getItem(key);
+      if (last && last !== '/') resumeTo = last;
+    }
+  } catch { /* storage unavailable: just show the dashboard */ }
+  useEffect(() => { try { sessionStorage.setItem('erp_resumed', '1'); } catch { /* ignore */ } }, []);
+  if (resumeTo) return <Navigate to={resumeTo} replace />;
+  return <Dashboard />;
+}
+
 export default function App() {
   const { user, booting } = useAuth();
+  const loc = useLocation();
   if (booting) return <div style={{ display: 'grid', placeItems: 'center', height: '100vh' }}><Loading rows={2} /></div>;
-  if (!user) return <Login />;
+  if (!user) return PUBLIC_PATHS.includes(loc.pathname) ? <ResetPassword /> : <Login />;
   if (user.must_change_password) return (
-    <ChildProvider><Routes><Route element={<Layout />}><Route path="*" element={<Suspense fallback={<Loading />}><Profile forced /></Suspense>} /></Route></Routes></ChildProvider>
+    <ChildProvider><Routes><Route element={<Layout />}><Route path="*" element={<Profile forced />} /></Route></Routes></ChildProvider>
   );
+  // Suspense lives inside <Layout> (around its <Outlet/>), so the sidebar and header stay on screen while a page chunk loads.
   return (
     <ChildProvider>
-      <Suspense fallback={<div className="content"><Loading /></div>}>
         <Routes>
           <Route element={<Layout />}>
-            <Route index element={<Dashboard />} />
+            <Route index element={<HomeOrResume />} />
             {R('students', <Students />, ['admin', 'teacher', 'finance', 'parent', 'student'])}
             {R('students/:id', <StudentDetail />, ['admin', 'teacher', 'finance', 'parent', 'student'])}
             {R('academics', <Academics />, ['admin'])}
@@ -79,6 +105,7 @@ export default function App() {
             {R('bus', <Bus />, FAMILY)}
             {R('drive', <Drive />, ['driver'])}
             {R('hr', <HR />, ['admin', 'finance'])}
+            {R('admissions', <Admissions />, ['admin'])}
             {R('my-work', <MyWork />, ['teacher', 'finance', 'driver'])}
             {R('approvals', <Approvals />, ['admin'])}
             {R('id-templates', <System tab="templates" />, ['admin'])}
@@ -90,7 +117,6 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
-      </Suspense>
     </ChildProvider>
   );
 }

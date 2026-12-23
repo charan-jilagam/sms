@@ -1,3 +1,9 @@
+/* Page background follows the theme from the very first paint (see index.html). */
+html { background: var(--bg); }
+html[data-theme='dark'] { color-scheme: dark; }
+html[data-theme='light'] { color-scheme: light; }
+/* Prevent a flash of animated sidebar/menu transitions while the first route renders. */
+html.no-anim, html.no-anim * { transition: none !important; }
 :root {
   --bg: #f4f5fb; --surface: #ffffff; --surface-2: #f8f9fd; --border: #e6e8f2; --text: #1b1f36; --muted: #6a7092;
   --brand: #4f46e5; --brand-2: #7c3aed; --brand-soft: #eef0ff; --brand-ink: #3730a3;
@@ -189,3 +195,7 @@ button.seg { padding: 6px 12px; border-radius: 9px; background: var(--surface); 
 ol.stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; } ol.stops li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); } ol.stops li span:last-child { margin-left: auto; } ol.stops li.mine { background: var(--warn-soft); }
 .mt { margin-top: 16px; } .ico { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; flex: none; }
 @media (max-width: 860px) { .cal .cal-c { min-height: 56px; } .cal-e { display: none; } }
+
+/* ID card photo (student identity card print + preview) */
+.idcard .photo { overflow: hidden; }
+.idcard .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }

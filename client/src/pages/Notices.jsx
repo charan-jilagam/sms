@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Pin, Trash2, Megaphone, CalendarDays, PartyPopper, Palmtree, FileText, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -19,7 +20,7 @@ function Calendar() {
 }
 
 export default function Notices() {
-  const { user } = useAuth(); const toast = useToast(); const [ask, node] = useConfirm(); const [tab, setTab] = useState('feed'); const [kind, setKind] = useState('');
+  const { user } = useAuth(); const toast = useToast(); const [ask, node] = useConfirm(); const [tab, setTab] = usePageTab('notices', 'feed'); const [kind, setKind] = useState('');
   const staff = user.role === 'admin' || user.role === 'teacher'; const { data, loading, reload } = useFetch(`/announcements${kind ? `?kind=${kind}` : ''}`, [kind]);
   const classes = useFetch(staff ? `/classes${user.role === 'teacher' ? '?mine=1' : ''}` : null); const [form, setForm] = useState(null);
   const C = classes.data?.rows || [];

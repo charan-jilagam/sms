@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Landmark, Trash2, Pencil, Download, Banknote, ChevronRight, CheckCircle2, XCircle } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -70,7 +71,7 @@ function Budgets() {
 }
 
 export default function Finance() {
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = usePageTab('finance', 'overview');
   return <><PageHead title="Finance" sub="Cash book, bank deposit verification, expenses and budgets" /><div style={{ marginBottom: 16 }}><Tabs value={tab} onChange={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'cashbook', label: 'Cash book' }, { id: 'deposits', label: 'Bank deposits' }, { id: 'expenses', label: 'Expenses' }, { id: 'budgets', label: 'Budgets' }]} /></div>
     {tab === 'overview' && <Overview />}{tab === 'cashbook' && <CashBook />}{tab === 'deposits' && <Deposits />}{tab === 'expenses' && <Expenses />}{tab === 'budgets' && <Budgets />}</>;
 }

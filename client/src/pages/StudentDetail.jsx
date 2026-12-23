@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { usePageTab } from '../lib/hooks.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Printer, UserX, UserCheck, Pencil, KeyRound, Link2, Bus, Phone, Trash2, Plus } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -20,9 +21,58 @@ export function IdCard({ data }) {
   return (
     <div className={`idcard ${land ? 'landscape' : ''}`}>
       <div className="top" style={{ background: `linear-gradient(135deg, ${col}, ${acc})` }}><b>{school.school_name}</b><small>Student identity card</small></div>
-      <div className="body"><div className="photo" style={{ color: col }}>{s.name.split(' ').map((x) => x[0]).slice(0, 2).join('')}</div><h4>{s.name}</h4><div style={{ color: col, fontWeight: 800, fontSize: 12 }}>{s.id_card_no}</div>{meta}<Qr text={data.qr} /></div>
+      <div className="body"><div className="photo" style={{ color: col }}>{s.photo_data ? <img src={s.photo_data} alt="" /> : s.name.split(' ').map((x) => x[0]).slice(0, 2).join('')}</div><h4>{s.name}</h4><div style={{ color: col, fontWeight: 800, fontSize: 12 }}>{s.id_card_no}</div>{meta}<Qr text={data.qr} /></div>
       <div className="foot" style={{ background: col }}>{t?.footer_text}{school.school_phone ? ` · ${school.school_phone}` : ''}</div>
     </div>
+  );
+}
+
+/** Loads the student's photo through the API (the auth header can't be sent from a plain <img>). */
+function usePhoto(id, hasPhoto, stamp) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!hasPhoto) { setUrl(null); return undefined; }
+    let alive = true; let objectUrl = null;
+    api.blob(`/students/${id}/photo`).then((b) => { objectUrl = URL.createObjectURL(b); if (alive) setUrl(objectUrl); }).catch(() => alive && setUrl(null));
+    return () => { alive = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [id, hasPhoto, stamp]);
+  return url;
+}
+
+function PhotoCard({ s, reload }) {
+  const toast = useToast(); const [ask, node] = useConfirm(); const fileRef = useRef(null);
+  const [busy, setBusy] = useState(false); const [stamp, setStamp] = useState(0);
+  const url = usePhoto(s.id, !!s.has_photo, stamp);
+  const canEdit = s.level === 'admin' || s.level === 'ct';
+  const upload = async (file) => {
+    if (!file) return;
+    const fd = new FormData(); fd.append('photo', file);
+    setBusy(true);
+    try { await api.upload(`/students/${s.id}/photo`, fd); toast('Photo saved. It will appear on the next ID card print.'); setStamp((n) => n + 1); reload(); }
+    catch (e) { toast(e.message, 'bad'); }
+    finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
+  };
+  const remove = async () => {
+    if (!(await ask({ title: 'Remove photo?', message: 'The photo is removed from the profile and from future ID cards.', danger: true, confirm: 'Remove' }))) return;
+    try { await api.del(`/students/${s.id}/photo`); toast('Photo removed'); setStamp((n) => n + 1); reload(); } catch (e) { toast(e.message, 'bad'); }
+  };
+  return (
+    <Card title="Photo">
+      <div style={{ display: 'grid', placeItems: 'center', gap: 10 }}>
+        {url
+          ? <img src={url} alt={`${s.name}`} style={{ width: 140, height: 170, objectFit: 'cover', borderRadius: 14, border: '1px solid var(--border)' }} />
+          : <div className="muted small" style={{ width: 140, height: 170, display: 'grid', placeItems: 'center', border: '1px dashed var(--border)', borderRadius: 14 }}>No photo yet</div>}
+        {canEdit && (
+          <div className="row">
+            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => upload(e.target.files?.[0])} />
+            <Button size="sm" loading={busy} onClick={() => fileRef.current?.click()}>{s.has_photo ? 'Replace photo' : 'Upload photo'}</Button>
+            {s.has_photo && <Button size="sm" variant="danger" onClick={remove}>Remove</Button>}
+          </div>
+        )}
+        <span className="muted small">JPEG, PNG or WEBP, up to 2 MB. Printed on the student ID card.</span>
+      </div>
+      {node}
+    </Card>
   );
 }
 
@@ -76,7 +126,7 @@ function Transport({ s, admin, reload }) {
 
 export default function StudentDetail() {
   const { id } = useParams(); const { user } = useAuth(); const nav = useNavigate(); const toast = useToast();
-  const { data: s, loading, error, reload } = useFetch(`/students/${id}`); const [tab, setTab] = useState('overview'); const [modal, setModal] = useState(null); const [creds, setCreds] = useState(null);
+  const { data: s, loading, error, reload } = useFetch(`/students/${id}`); const [tab, setTab] = usePageTab('student-detail', 'overview'); const [modal, setModal] = useState(null); const [creds, setCreds] = useState(null);
   const classes = useFetch(user.role === 'admin' ? '/classes' : null); const tpls = useFetch(`/system/id-templates`); const [tpl, setTpl] = useState('');
   const card = useFetch(tab === 'idcard' ? `/students/${id}/idcard${tpl ? `?template_id=${tpl}` : ''}` : null, [tpl]);
   if (loading) return <Loading rows={4} />; if (error) return <ErrorBox error={error} retry={reload} />; if (!s) return null;
@@ -101,6 +151,7 @@ export default function StudentDetail() {
           <dt>Guardian</dt><dd>{s.guardian_name || '-'}</dd><dt>Guardian mobile</dt><dd><Phone size={13} /> {s.mobile}</dd><dt>Address</dt><dd>{s.address || '-'}</dd><dt>Admitted on</dt><dd>{fdate(s.admitted_on)}</dd><dt>Status</dt><dd><StatusBadge status={s.status} /></dd>
         </dl>{family && <><hr className="sep" /><Alert>Something wrong in these details? Use <b>Change Details</b> in the menu and your class teacher will review it.</Alert></>}</Card>
         <div className="stack">
+          <PhotoCard s={s} reload={reload} />
           <Card title="Class teacher">{s.class_teacher ? <div className="row"><Avatar name={s.class_teacher.name} /><div><b>{s.class_teacher.name}</b><div className="muted small">{s.class_teacher.mobile}</div></div></div> : <span className="muted">Not assigned</span>}</Card>
           {s.level !== 'family' && <Card><ParentLinks s={s} reload={reload} /></Card>}
           <Card><Transport s={s} admin={s.level === 'admin'} reload={reload} /></Card>

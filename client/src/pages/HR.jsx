@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Pencil, Download, Check, X, Wand2, Lock, Banknote, FileText, Printer } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -64,7 +65,7 @@ function Payroll() {
 }
 
 export default function HR() {
-  const { user } = useAuth(); const admin = user.role === 'admin'; const [tab, setTab] = useState(admin ? 'employees' : 'payroll');
+  const { user } = useAuth(); const admin = user.role === 'admin'; const [tab, setTab] = usePageTab('hr', admin ? 'employees' : 'payroll');
   const tabs = [{ id: 'employees', label: 'Employees' }, ...(admin ? [{ id: 'attendance', label: 'Attendance' }, { id: 'leaves', label: 'Leaves' }] : []), { id: 'payroll', label: 'Payroll' }];
   return <><PageHead title="HRMS & payroll" sub="Teaching, non-teaching, drivers and co-drivers" /><div style={{ marginBottom: 16 }}><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>{tab === 'employees' && <Employees />}{tab === 'attendance' && <StaffAttendance />}{tab === 'leaves' && <StaffLeaves />}{tab === 'payroll' && <Payroll />}</>;
 }

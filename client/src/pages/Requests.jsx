@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Check, X, ArrowRight } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -11,7 +12,7 @@ const FIELDS = [['mobile', 'Mobile number'], ['address', 'Address'], ['guardian_
 
 export default function Requests() {
   const { user } = useAuth(); const { child } = useChild(); const toast = useToast();
-  const family = user.role === 'parent' || user.role === 'student'; const [tab, setTab] = useState('pending');
+  const family = user.role === 'parent' || user.role === 'student'; const [tab, setTab] = usePageTab('requests', 'pending');
   const { data, loading, reload } = useFetch(`/change-requests${!family && tab !== 'all' ? `?status=${tab}` : ''}`);
   const [form, setForm] = useState(null); const [decide, setDecide] = useState(null);
   const rows = (data?.rows || []).filter((r) => !family || !child || r.student_id === child.id);

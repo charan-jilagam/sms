@@ -22,14 +22,17 @@ export function Credentials({ creds, onClose }) {
 }
 
 function AddStudent({ classes, onClose, onDone }) {
-  const [f, setF] = useState({ name: '', mobile: '', gender: '', dob: '', class_id: '', roll_no: '', blood_group: '', guardian_name: '', address: '', create_parent: true });
+  const [f, setF] = useState({ name: '', mobile: '', gender: '', dob: '', class_id: '', roll_no: '', blood_group: '', guardian_name: '', address: '', create_parent: true, admission_session_id: '' });
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const sessions = useFetch('/admissions/sessions');
+  const openSessions = (sessions.data?.rows || []).filter((x) => x.accepting);
   return (
-    <FormModal title="Admit a new student" size="wide" submitLabel="Admit student" onClose={onClose} onSubmit={async () => { const r = await api.post('/students', { ...f, class_id: f.class_id || null, roll_no: f.roll_no || null }); onDone(r); }}>
+    <FormModal title="Admit a new student" size="wide" submitLabel="Admit student" onClose={onClose} onSubmit={async () => { const r = await api.post('/students', { ...f, class_id: f.class_id || null, roll_no: f.roll_no || null, admission_session_id: f.admission_session_id || null }); onDone(r); }}>
       <div className="form-grid">
         <Input label="Student name *" value={f.name} onChange={set('name')} required />
         <Input label="Guardian mobile *" hint="Mobile + name together identify the student" value={f.mobile} onChange={set('mobile')} required />
         <Select label="Class" value={f.class_id} onChange={set('class_id')} placeholder="Choose class" options={classes.map((c) => ({ value: c.id, label: c.label }))} />
+        <Select label="Admission session" hint={openSessions.length ? 'Only sessions open today with seats left are listed' : 'No session is open right now (manage them under Students → Admission Sessions)'} value={f.admission_session_id} onChange={set('admission_session_id')} placeholder="Not through a session" options={openSessions.map((x) => ({ value: x.id, label: `${x.name}${x.seats_left != null ? ` · ${x.seats_left} seats left` : ''}` }))} />
         <Input label="Roll no." type="number" value={f.roll_no} onChange={set('roll_no')} />
         <Select label="Gender" value={f.gender} onChange={set('gender')} placeholder="Select" options={[{ value: 'male', label: 'Male' }, { value: 'female', label: 'Female' }, { value: 'other', label: 'Other' }]} />
         <Input label="Date of birth" type="date" value={f.dob} onChange={set('dob')} />

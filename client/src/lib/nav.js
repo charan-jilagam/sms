@@ -9,7 +9,7 @@ const common = [
 export const NAV = {
   admin: [
     { group: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }, { to: '/approvals', label: 'Accounts & Approvals', icon: UserCheck }] },
-    { group: 'Students', items: [{ to: '/students', label: 'Students', icon: GraduationCap }, { to: '/academics', label: 'Classes & Subjects', icon: BookOpen }, { to: '/timetable', label: 'Timetable', icon: Clock },
+    { group: 'Students', items: [{ to: '/students', label: 'Students', icon: GraduationCap }, { to: '/admissions', label: 'Admission Sessions', icon: Calendar }, { to: '/academics', label: 'Classes & Subjects', icon: BookOpen }, { to: '/timetable', label: 'Timetable', icon: Clock },
       { to: '/attendance', label: 'Attendance', icon: CalendarCheck }, { to: '/exams', label: 'Exams & Marks', icon: ClipboardList }, { to: '/papers', label: 'Question Papers', icon: FolderOpen }, { to: '/diary', label: 'Class Diary', icon: BookOpen }] },
     { group: 'Requests', items: [{ to: '/leaves', label: 'Leave Requests', icon: CalendarOff }, { to: '/requests', label: 'Change Requests', icon: MessageSquareWarning }, { to: '/tickets', label: 'Support Tickets', icon: LifeBuoy }] },
     { group: 'Finance', items: [{ to: '/fees', label: 'Fees & Invoices', icon: Receipt }, { to: '/finance', label: 'Cash, Expenses, Budget', icon: Landmark }, { to: '/reports', label: 'Reports', icon: BarChart3 }] },
@@ -49,3 +49,20 @@ export const NAV = {
     { group: 'School', items: [{ to: '/notices', label: 'Notices', icon: Megaphone }] },
   ],
 };
+
+// Links stored by older server versions (and notifications already in the database) that point at pages this app
+// doesn't have. They are mapped to the page that now shows the same thing, so clicking them lands somewhere real.
+const LEGACY_LINKS = [
+  [/^\/results/, () => '/exams'],
+  [/^\/admin\/approvals/, () => '/approvals'],
+  [/^\/finance\//, () => '/finance'],
+  [/^\/hr\/payroll/, () => '/hr'],
+  [/^\/my\/payslips/, () => '/my-work'],
+  [/^\/hr\/leaves/, (role) => (role === 'admin' ? '/hr' : '/my-work')],
+];
+/** Turns a notification link into a route this user can open. Unknown links are returned unchanged. */
+export function resolveLink(link, role) {
+  if (!link) return null;
+  for (const [re, to] of LEGACY_LINKS) if (re.test(link)) return to(role);
+  return link;
+}

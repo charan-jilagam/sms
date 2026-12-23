@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useMemo, useState } from 'react';
 import { Plus, Wand2, Printer, CreditCard, Download, Tag, Percent, Ban, Pencil, Trash2, Smartphone, Landmark, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -60,7 +61,7 @@ function PayModal({ inv, onClose, onDone }) {
 }
 
 function Family() {
-  const { user } = useAuth(); const { child } = useChild(); const canPay = user.role === 'parent'; const [tab, setTab] = useState('due'); const [pay, setPay] = useState(null); const [rcpt, setRcpt] = useState(null);
+  const { user } = useAuth(); const { child } = useChild(); const canPay = user.role === 'parent'; const [tab, setTab] = usePageTab('fees-family', 'due'); const [pay, setPay] = useState(null); const [rcpt, setRcpt] = useState(null);
   const inv = useFetch(child ? `/fees/invoices?student_id=${child.id}&limit=200` : null); const structs = useFetch(child ? '/fees/structures' : null); const pays = useFetch(child && tab === 'receipts' ? `/fees/payments?student_id=${child.id}` : null);
   const [range, setRange] = useState('3m'); const from = range === 'all' ? 'all' : addDays(today(), range === '3m' ? -92 : -365);
   const ledger = useFetch(child && tab === 'ledger' ? `/fees/ledger/${child.id}?from=${from}` : null);
@@ -106,7 +107,7 @@ function Collect({ inv, onClose, onDone }) {
 }
 
 function Staff() {
-  const { user } = useAuth(); const toast = useToast(); const [ask, node] = useConfirm(); const [tab, setTab] = useState('invoices'); const [q, setQ] = useState(''); const [status, setStatus] = useState(''); const [cls, setCls] = useState('');
+  const { user } = useAuth(); const toast = useToast(); const [ask, node] = useConfirm(); const [tab, setTab] = usePageTab('fees-admin', 'invoices'); const [q, setQ] = useState(''); const [status, setStatus] = useState(''); const [cls, setCls] = useState('');
   const classes = useFetch('/classes'); const structs = useFetch('/fees/structures');
   const qs = `/fees/invoices?limit=300${q ? `&q=${encodeURIComponent(q)}` : ''}${status ? `&status=${status}` : ''}${cls ? `&class_id=${cls}` : ''}`; const inv = useFetch(qs);
   const [form, setForm] = useState(null); const [col, setCol] = useState(null); const [rcpt, setRcpt] = useState(null); const [manual, setManual] = useState(null); const [disc, setDisc] = useState(null);

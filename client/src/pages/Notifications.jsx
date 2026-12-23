@@ -2,13 +2,14 @@ import { useNavigate } from 'react-router-dom';
 import { Bell, CheckCheck } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useFetch } from '../lib/hooks.js';
+import { resolveLink } from '../lib/nav.js';
 import { useAuth } from '../lib/auth.jsx';
 import { ago, cap } from '../lib/format.js';
 import { Badge, Button, Card, Empty, Loading, PageHead } from '../components/ui.jsx';
 
 export default function Notifications() {
-  const { data, loading, reload } = useFetch('/notifications'); const nav = useNavigate(); const { refreshUnread } = useAuth();
-  const open = async (n) => { if (!n.is_read) { await api.post('/notifications/read', { ids: [n.id] }); refreshUnread(); } if (n.link) nav(n.link); else reload(); };
+  const { data, loading, reload } = useFetch('/notifications'); const nav = useNavigate(); const { refreshUnread, user } = useAuth();
+  const open = async (n) => { if (!n.is_read) { await api.post('/notifications/read', { ids: [n.id] }); refreshUnread(); } const to = resolveLink(n.link, user.role); if (to) nav(to); else reload(); };
   return (
     <>
       <PageHead title="Notifications" sub="Fee reminders, leave decisions, bus alerts and school updates"><Button icon={CheckCheck} onClick={async () => { await api.post('/notifications/read', { all: true }); reload(); refreshUnread(); }}>Mark all read</Button></PageHead>

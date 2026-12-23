@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { GraduationCap, ShieldCheck, Bus, Wallet, CalendarCheck, Bell, LifeBuoy, Users } from 'lucide-react';
 import { useAuth } from '../lib/auth.jsx';
 import { api } from '../lib/api.js';
@@ -46,6 +47,7 @@ export default function Login() {
               <Input label="Email, mobile or admission no." value={id} onChange={setId} autoFocus autoComplete="username" required />
               <Input label="Password" type="password" value={pw} onChange={setPw} autoComplete="current-password" required />
               <Button variant="primary" loading={busy} type="submit">Sign in</Button>
+              <Link to="/forgot-password" className="small" style={{ textAlign: 'center' }}>Forgot password?</Link>
             </form>
           ) : (
             <form className="stack" onSubmit={register}>

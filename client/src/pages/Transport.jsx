@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Trash2, Pencil, Bus as BusIcon, Route as RouteIcon, MapPin, Users, ArrowUp, ArrowDown, X } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -57,7 +58,7 @@ function Fleet() {
 }
 
 export default function Transport() {
-  const { user } = useAuth(); const [tab, setTab] = useState(user.role === 'admin' ? 'fleet' : 'routes');
+  const { user } = useAuth(); const [tab, setTab] = usePageTab('transport', user.role === 'admin' ? 'fleet' : 'routes');
   const tabs = [...(user.role === 'admin' ? [{ id: 'fleet', label: 'Live fleet' }] : []), { id: 'routes', label: 'Routes & riders' }, { id: 'vehicles', label: 'Vehicles & crew' }];
   return <><PageHead title="Transport" sub="Vehicles, drivers, routes, student assignments and live tracking" /><div style={{ marginBottom: 16 }}><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>{tab === 'fleet' && <Fleet />}{tab === 'routes' && <Routes />}{tab === 'vehicles' && (user.role === 'admin' || user.role === 'finance') && <Vehicles />}</>;
 }

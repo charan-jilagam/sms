@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Check, X, KeyRound, Link2, UserX, UserCheck, Copy, Pencil } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -21,7 +22,7 @@ function Links({ u, onClose }) {
 }
 
 export default function Approvals() {
-  const toast = useToast(); const [ask, node] = useConfirm(); const [tab, setTab] = useState('pending'); const [q, setQ] = useState(''); const [role, setRole] = useState('');
+  const toast = useToast(); const [ask, node] = useConfirm(); const [tab, setTab] = usePageTab('approvals', 'pending'); const [q, setQ] = useState(''); const [role, setRole] = useState('');
   const { data, loading, reload } = useFetch(`/users?limit=200${tab !== 'all' ? `&status=${tab}` : ''}${role ? `&role=${role}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`, [tab, role, q]);
   const counts = useFetch('/users?limit=1&status=pending'); const [form, setForm] = useState(null); const [secret, setSecret] = useState(null); const [links, setLinks] = useState(null); const [edit, setEdit] = useState(null);
   const run = async (fn, msg) => { try { const r = await fn(); toast(msg); reload(); counts.reload(); return r; } catch (e) { toast(e.message, 'bad'); } };

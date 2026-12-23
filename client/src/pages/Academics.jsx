@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Pencil, Trash2, Settings2 } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -33,7 +34,7 @@ function Simple({ title, rows, columns, onAdd, onEdit, onDel, loading, addLabel 
 }
 
 export default function Academics() {
-  const [tab, setTab] = useState('classes'); const [modal, setModal] = useState(null); const toast = useToast(); const [ask, node] = useConfirm();
+  const [tab, setTab] = usePageTab('academics', 'classes'); const [modal, setModal] = useState(null); const toast = useToast(); const [ask, node] = useConfirm();
   const classes = useFetch('/classes'); const subjects = useFetch('/subjects'); const periods = useFetch('/periods'); const teachers = useFetch('/users/directory/teachers');
   const T = teachers.data?.rows || [];
   const del = async (url, label, reload) => { if (await ask({ title: 'Delete?', message: `Delete ${label}? This cannot be undone.`, danger: true, confirm: 'Delete' })) { try { await api.del(url); toast('Deleted'); reload(); } catch (e) { toast(e.message, 'bad'); } } };

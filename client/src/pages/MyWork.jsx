@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Plus, Printer } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -13,7 +14,7 @@ function Slip({ p, emp, onClose }) {
 }
 
 export default function MyWork() {
-  const toast = useToast(); const [tab, setTab] = useState('leave'); const leaves = useFetch('/hr/leaves'); const slips = useFetch('/hr/my/payslips'); const [f, setF] = useState(null); const [slip, setSlip] = useState(null);
+  const toast = useToast(); const [tab, setTab] = usePageTab('my-work', 'leave'); const leaves = useFetch('/hr/leaves'); const slips = useFetch('/hr/my/payslips'); const [f, setF] = useState(null); const [slip, setSlip] = useState(null);
   const emp = slips.data?.employee;
   return (
     <>

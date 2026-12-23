@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Download, Save, CalendarCheck } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -62,7 +63,7 @@ function Family() {
 }
 
 export default function Attendance() {
-  const { user } = useAuth(); const [tab, setTab] = useState('mark'); const [cid, setCid] = useState('');
+  const { user } = useAuth(); const [tab, setTab] = usePageTab('attendance', 'mark'); const [cid, setCid] = useState('');
   const mine = user.role === 'teacher'; const classes = useFetch(user.role === 'admin' || mine ? `/classes${mine ? '?mine=1' : ''}` : null);
   if (user.role === 'parent' || user.role === 'student') return <Family />;
   const list = classes.data?.rows || []; const classId = cid || list[0]?.id; const cur = list.find((c) => String(c.id) === String(classId));

@@ -1,23 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Menu, Bell, Moon, Sun, LogOut, GraduationCap, KeyRound, CheckCheck } from 'lucide-react';
 import { useAuth } from '../lib/auth.jsx';
-import { NAV } from '../lib/nav.js';
+import { NAV, resolveLink } from '../lib/nav.js';
 import { api } from '../lib/api.js';
 import { ago, ROLE_LABEL } from '../lib/format.js';
 import { useInterval, useLocalState } from '../lib/hooks.js';
-import { Avatar } from './ui.jsx';
+import { Avatar, Loading } from './ui.jsx';
 import { ChildBar, useChild } from '../lib/child.jsx';
 
 function Bell_() {
-  const { unread, setUnread } = useAuth();
+  const { unread, setUnread, user } = useAuth();
   const [open, setOpen] = useState(false); const [rows, setRows] = useState([]); const ref = useRef(null); const nav = useNavigate();
   const load = async () => { try { const r = await api.get('/notifications'); setRows(r.rows.slice(0, 8)); setUnread(r.unread); } catch { /* ignore */ } };
   useEffect(() => { const h = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false); document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
   useInterval(() => api.get('/auth/me').then((r) => setUnread(r.unread)).catch(() => {}), 45000);
   const toggle = () => { setOpen(!open); if (!open) load(); };
   const readAll = async () => { await api.post('/notifications/read', { all: true }); load(); };
-  const go = async (n) => { if (!n.is_read) await api.post('/notifications/read', { ids: [n.id] }); setOpen(false); if (n.link) nav(n.link); load(); };
+  const go = async (n) => { if (!n.is_read) await api.post('/notifications/read', { ids: [n.id] }); setOpen(false); const to = resolveLink(n.link, user.role); if (to) nav(to); load(); };
   return (
     <div className="bell" ref={ref} style={{ position: 'relative' }}>
       <button className="btn btn-icon" onClick={toggle} aria-label="Notifications"><Bell size={18} />{unread > 0 && <span className="count">{unread > 99 ? '99+' : unread}</span>}</button>
@@ -41,6 +41,17 @@ export default function Layout() {
   const { child } = useChild();
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => setOpen(false), [loc.pathname]);
+  // Remember where this account was, so reopening the ERP can resume there (see HomeOrResume in App.jsx).
+  useEffect(() => { try { if (loc.pathname !== '/') localStorage.setItem(`erp_last_path:${user.id}`, loc.pathname + loc.search); } catch { /* ignore */ } }, [loc.pathname, loc.search, user.id]);
+  // Keep the sidebar scroll position across page changes and reloads.
+  const navRef = useRef(null);
+  useEffect(() => {
+    const el = navRef.current; if (!el) return undefined;
+    try { const y = Number(sessionStorage.getItem('erp_nav_scroll')); if (y) el.scrollTop = y; } catch { /* ignore */ }
+    const save = () => { try { sessionStorage.setItem('erp_nav_scroll', String(el.scrollTop)); } catch { /* ignore */ } };
+    el.addEventListener('scroll', save, { passive: true });
+    return () => el.removeEventListener('scroll', save);
+  }, []);
   useEffect(() => { const h = (e) => mref.current && !mref.current.contains(e.target) && setMenu(false); document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
   const groups = NAV[user.role] || [];
   const family = user.role === 'parent' || user.role === 'student';
@@ -48,7 +59,7 @@ export default function Layout() {
     <div className="app">
       <aside className={`sidebar ${open ? 'open' : ''}`}>
         <div className="brand"><div className="brand-logo"><GraduationCap color="#fff" /></div><div><b>{settings.school_name || 'School ERP'}</b><small>{ROLE_LABEL[user.role]} portal</small></div></div>
-        <nav className="nav" aria-label="Main">
+        <nav className="nav" aria-label="Main" ref={navRef}>
           {groups.map((g) => (
             <div className="nav-group" key={g.group}><h6>{g.group}</h6>
               {g.items.map((it) => <NavLink key={it.to + it.label} to={it.to} end={it.to === '/'} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><it.icon />{it.label}</NavLink>)}
@@ -72,7 +83,7 @@ export default function Layout() {
             </div>}
           </div>
         </header>
-        <main className="content">{family && <ChildBar />}<Outlet /></main>
+        <main className="content">{family && <ChildBar />}<Suspense fallback={<Loading />}><Outlet /></Suspense></main>
       </div>
     </div>
   );

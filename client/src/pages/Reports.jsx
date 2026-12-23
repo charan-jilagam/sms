@@ -1,3 +1,4 @@
+import { usePageTab } from '../lib/hooks.js';
 import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -7,7 +8,7 @@ import { HBars } from '../components/charts.jsx';
 import { money, today, addDays } from '../lib/format.js';
 
 export default function Reports() {
-  const toast = useToast(); const [tab, setTab] = useState('collection'); const [from, setFrom] = useState(addDays(today(), -30)); const [to, setTo] = useState(today()); const [group, setGroup] = useState('day');
+  const toast = useToast(); const [tab, setTab] = usePageTab('reports', 'collection'); const [from, setFrom] = useState(addDays(today(), -30)); const [to, setTo] = useState(today()); const [group, setGroup] = useState('day');
   const path = tab === 'collection' ? `/reports/fee-collection?from=${from}&to=${to}&group=${group}` : tab === 'outstanding' ? '/reports/outstanding' : tab === 'expenses' ? `/reports/expenses?from=${from}&to=${to}` : '/reports/strength';
   const { data, loading } = useFetch(path, [path]); const rows = data?.rows || [];
   const cols = { collection: [{ title: 'Group', key: 'label' }, { title: 'Payments', key: 'payments', align: 'right' }, { title: 'Total', render: (r) => money(r.total), align: 'right' }],
