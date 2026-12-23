@@ -21,6 +21,8 @@ export const config = {
   dbPath: env.DB_PATH ? (env.DB_PATH === ':memory:' ? ':memory:' : path.resolve(root, env.DB_PATH)) : path.join(root, 'data', 'school.db'),
   uploadDir: path.resolve(root, env.UPLOAD_DIR || 'uploads'),
   backupDir: path.resolve(root, env.BACKUP_DIR || 'data/backups'),
+  // Public URL of the web app, used in e-mail links (password reset, account welcome).
+  appUrl: (env.APP_URL || env.FRONTEND_URL || (env.CORS_ORIGIN || '').split(',')[0] || 'http://localhost:5173').replace(/\/+$/, ''),
   corsOrigin: (env.CORS_ORIGIN || env.FRONTEND_URL || 'http://localhost:5173').split(',').map((s) => s.trim()),
   paymentProvider: env.PAYMENT_PROVIDER || (env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET ? 'razorpay' : 'mock'),
   razorpay: { keyId: env.RAZORPAY_KEY_ID || '', keySecret: env.RAZORPAY_KEY_SECRET || '' },

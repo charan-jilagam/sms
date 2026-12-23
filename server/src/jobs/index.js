@@ -72,7 +72,7 @@ export const JOBS = {
     description: 'On the 1st of every month creates a DRAFT payroll run for the previous month from salary structures and staff attendance.',
     fn() {
       const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); const month = d.toISOString().slice(0, 7);
-      try { const out = generatePayroll(month, null); notifyAdmins({ title: 'Payroll draft ready', body: `Draft payroll for ${month} has been generated. Review and finalize.`, kind: 'payroll', link: '/hr/payroll' }); return `${month}: ${out.created} payslip(s) drafted`; }
+      try { const out = generatePayroll(month, null); notifyAdmins({ title: 'Payroll draft ready', body: `Draft payroll for ${month} has been generated. Review and finalize.`, kind: 'payroll', link: '/hr' }); return `${month}: ${out.created} payslip(s) drafted`; }
       catch (e) { if (e.status === 409) return `${month}: already processed`; throw e; }
     },
   },

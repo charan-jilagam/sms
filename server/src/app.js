@@ -21,6 +21,7 @@ import transport from './routes/transport.js';
 import hr from './routes/hr.js';
 import system from './routes/system.js';
 import dashboard from './routes/dashboard.js';
+import admissions from './routes/admissions.js';
 
 export function createApp() {
   const app = express();
@@ -47,6 +48,7 @@ export function createApp() {
   app.use('/api/hr', hr);
   app.use('/api/dashboard', dashboard);
   app.use('/api/system', system);
+  app.use('/api/admissions', admissions);
 
   app.use('/api', (_q, res) => res.status(404).json({ error: 'Endpoint not found' }));
 

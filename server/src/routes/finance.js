@@ -69,7 +69,7 @@ r.post('/deposits/:id/advance', ah((req, res) => {
   if ((to === 'verified' || to === 'rejected') && req.user.role !== 'admin') throw forbidden('Only the administrator can verify a bank deposit');
   const slip = to === 'slip_submitted' ? str(req.body.slip_ref, 'Bank slip reference', { max: 60 }) : d.slip_ref;
   run("UPDATE deposits SET status = ?, slip_ref = ?, verified_by = ?, updated_at = datetime('now') WHERE id = ?", to, slip, to === 'verified' ? req.user.id : d.verified_by, d.id);
-  if (to === 'slip_submitted') notifyAdmins({ title: 'Bank deposit slip awaiting verification', body: `${d.deposit_no} - ${d.amount}`, kind: 'finance', link: '/finance/deposits' });
+  if (to === 'slip_submitted') notifyAdmins({ title: 'Bank deposit slip awaiting verification', body: `${d.deposit_no} - ${d.amount}`, kind: 'finance', link: '/finance' });
   audit(req, `deposit_${to}`, 'deposit', d.id); res.json({ ok: true });
 }));
 
@@ -119,7 +119,7 @@ r.post('/expenses', ah((req, res) => {
   let warning = null;
   if (b) {
     const spent = get('SELECT COALESCE(SUM(amount),0) t FROM expenses WHERE category = ? AND expense_date BETWEEN ? AND ?', v[1], start, end).t;
-    if (spent > b.amount) { warning = `Category "${v[1]}" is over budget by ${money(spent - b.amount)}`; notifyAdmins({ title: 'Budget exceeded', body: warning, kind: 'finance', link: '/finance/budgets' }); }
+    if (spent > b.amount) { warning = `Category "${v[1]}" is over budget by ${money(spent - b.amount)}`; notifyAdmins({ title: 'Budget exceeded', body: warning, kind: 'finance', link: '/finance' }); }
   }
   audit(req, 'add_expense', 'expense', id, { amount: v[4] }); res.status(201).json({ id, warning });
 }));

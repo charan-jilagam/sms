@@ -72,7 +72,7 @@ r.post('/leaves', requireRole('admin', 'teacher', 'finance', 'driver'), ah((req,
   const from = date(req.body.from_date, 'From'), to = date(req.body.to_date, 'To'); if (to < from) throw bad('To date must be after From date');
   if (get(`SELECT 1 x FROM staff_leaves WHERE employee_id = ? AND status IN ('pending','approved') AND from_date <= ? AND to_date >= ?`, emp.id, to, from)) throw conflict('You already have leave covering these dates');
   const id = run('INSERT INTO staff_leaves(employee_id, leave_type, from_date, to_date, reason) VALUES (?,?,?,?,?)', emp.id, oneOf(req.body.leave_type || 'casual', ['casual', 'sick', 'earned', 'unpaid'], 'leave type'), from, to, str(req.body.reason, 'Reason', { required: false, max: 300 })).lastInsertRowid;
-  notifyAdmins({ title: 'Staff leave request', body: `${emp.name}: ${from} to ${to}`, kind: 'leave', link: '/hr/leaves' });
+  notifyAdmins({ title: 'Staff leave request', body: `${emp.name}: ${from} to ${to}`, kind: 'leave', link: '/hr' });
   res.status(201).json({ id });
 }));
 r.post('/leaves/:id/decide', requireRole('admin'), ah((req, res) => {
@@ -86,7 +86,7 @@ r.post('/leaves/:id/decide', requireRole('admin'), ah((req, res) => {
       run("INSERT OR IGNORE INTO staff_attendance(employee_id, date, status, marked_by) VALUES (?,?,'L',?)", l.employee_id, d, req.user.id);
     }
   });
-  if (l.user_id) notify(l.user_id, { title: `Leave ${decision}`, body: `${l.from_date} to ${l.to_date}`, kind: 'leave', link: '/hr/leaves', sms: true });
+  if (l.user_id) notify(l.user_id, { title: `Leave ${decision}`, body: `${l.from_date} to ${l.to_date}`, kind: 'leave', link: '/my-work', sms: true });
   audit(req, `staff_leave_${decision}`, 'staff_leave', l.id); res.json({ ok: true });
 }));
 r.post('/leaves/:id/cancel', ah((req, res) => {
@@ -163,7 +163,7 @@ r.post('/payroll/runs/:id/pay', requireRole('admin', 'finance'), ah((req, res) =
     return t;
   });
   for (const x of all('SELECT e.user_id FROM payslips p JOIN employees e ON e.id = p.employee_id WHERE p.run_id = ? AND e.user_id IS NOT NULL', run_.id))
-    notify(x.user_id, { title: 'Salary paid', body: `Your salary for ${run_.month} has been paid.`, kind: 'payroll', link: '/my/payslips', sms: true });
+    notify(x.user_id, { title: 'Salary paid', body: `Your salary for ${run_.month} has been paid.`, kind: 'payroll', link: '/my-work', sms: true });
   audit(req, 'pay_payroll', 'payroll_run', run_.id, { total }); res.json({ ok: true, total: money(total) });
 }));
 

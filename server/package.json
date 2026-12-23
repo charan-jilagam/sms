@@ -4,7 +4,9 @@
   "private": true,
   "description": "School ERP API - Node.js, Express, SQLite",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
@@ -12,7 +14,7 @@
     "migrate": "node src/db/migrate.js",
     "seed": "node src/db/seed.js",
     "reset": "node src/db/seed.js --reset",
-    "test": "node --test tests/smoke.test.js"
+    "test": "node --test tests/smoke.test.js tests/features.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

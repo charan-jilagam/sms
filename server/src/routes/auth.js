@@ -6,6 +6,8 @@ import { ah, bad, str, mobile as vMobile, oneOf, unauthorized, forbidden } from 
 import { signToken, authenticate } from '../middleware/auth.js';
 import { audit } from '../utils/audit.js';
 import { notifyAdmins } from '../utils/notify.js';
+import { queueEmail, passwordResetEmail, passwordChangedEmail } from '../utils/mail.js';
+import { config } from '../config.js';
 
 const r = Router();
 export const tempPassword = () => crypto.randomBytes(6).toString('base64url').slice(0, 9) + '#7';
@@ -65,7 +67,7 @@ r.post('/register', ah((req, res) => {
     "INSERT INTO users(name, email, mobile, password_hash, role, status, meta) VALUES (?,?,?,?,?, 'pending', ?)",
     name, email, mob, bcrypt.hashSync(password, 10), role, meta,
   );
-  notifyAdmins({ title: 'New account awaiting approval', body: `${name} registered as ${role}.`, kind: 'approval', link: '/admin/approvals' });
+  notifyAdmins({ title: 'New account awaiting approval', body: `${name} registered as ${role}.`, kind: 'approval', link: '/approvals' });
   audit({ user: { id: info.lastInsertRowid, name }, ip: req.ip }, 'register', 'user', info.lastInsertRowid, { role });
   res.status(201).json({ message: 'Registration received. You can sign in once the school admin approves your account.' });
 }));
@@ -93,6 +95,50 @@ r.put('/profile', authenticate, ah((req, res) => {
   const email = str(req.body.email, 'Email', { required: false, max: 120 });
   run('UPDATE users SET name = ?, email = COALESCE(?, email) WHERE id = ?', name, email, req.user.id);
   res.json({ user: publicUser(get('SELECT * FROM users WHERE id = ?', req.user.id)) });
+}));
+
+// ------------------------------------------------------------------ password reset
+const RESET_MINUTES = 30;
+const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+
+// Always answers the same way, so the form can't be used to discover which e-mail addresses have accounts.
+r.post('/forgot-password', ah((req, res) => {
+  const email = str(req.body.email, 'Email', { max: 120 }).toLowerCase();
+  const key = `forgot|${req.ip}`;
+  if (!throttled(key)) {
+    markFail(key); // every request counts, so a flood from one address is slowed down
+    const u = get("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND status = 'active'", email);
+    if (u) {
+      const token = crypto.randomBytes(32).toString('base64url');
+      tx(() => {
+        // a newer request invalidates older unused links
+        run("UPDATE password_resets SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL", u.id);
+        run(`INSERT INTO password_resets(user_id, token_hash, expires_at) VALUES (?, ?, datetime('now', '+${RESET_MINUTES} minutes'))`, u.id, hashToken(token));
+      });
+      const link = `${config.appUrl}/reset-password?token=${token}`;
+      const mail = passwordResetEmail({ name: u.name, link, minutes: RESET_MINUTES });
+      queueEmail(u.email, mail.subject, mail.body);
+      audit({ user: u, ip: req.ip }, 'password_reset_requested', 'user', u.id);
+    }
+  }
+  res.json({ message: 'If an account uses that e-mail address, a reset link is on its way. The link is valid for 30 minutes.' });
+}));
+
+r.post('/reset-password', ah((req, res) => {
+  const token = str(req.body.token, 'Reset link', { max: 200 });
+  const next = str(req.body.new_password, 'New password', { min: 8, max: 100 });
+  const row = get("SELECT user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')", hashToken(token));
+  if (!row) throw bad('This reset link is invalid or has expired. Request a new one.');
+  const u = get('SELECT * FROM users WHERE id = ?', row.user_id);
+  if (!u || u.status !== 'active') throw bad('This account cannot be reset. Contact the school office.');
+  tx(() => {
+    run('UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?', bcrypt.hashSync(next, 10), u.id);
+    run("UPDATE password_resets SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL", u.id);
+  });
+  const mail = passwordChangedEmail({ name: u.name, byAdmin: false });
+  queueEmail(u.email, mail.subject, mail.body);
+  audit({ user: u, ip: req.ip }, 'password_reset', 'user', u.id);
+  res.json({ message: 'Your password has been updated. You can sign in now.' });
 }));
 
 export default r;

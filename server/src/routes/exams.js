@@ -53,7 +53,7 @@ r.post('/exams/:id/publish', requireRole('admin', 'teacher'), ah((req, res) => {
   run('UPDATE exams SET published = ? WHERE id = ?', pub, ex.id);
   if (pub && !ex.published) {
     for (const s of all("SELECT id FROM students WHERE class_id = ? AND status = 'active'", ex.class_id))
-      notifyFamily(s.id, { title: 'Results published', body: `${ex.name} results are now available.`, kind: 'exam', link: '/results' });
+      notifyFamily(s.id, { title: 'Results published', body: `${ex.name} results are now available.`, kind: 'exam', link: '/exams' });
   }
   audit(req, pub ? 'publish_exam' : 'unpublish_exam', 'exam', ex.id); res.json({ ok: true });
 }));

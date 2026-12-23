@@ -8,12 +8,15 @@ import { notify, notifyAdmins, notifyFamily, classTeacherOf } from '../utils/not
 import { studentAccess, canManage, visibleStudents } from '../utils/access.js';
 import { tempPassword } from './auth.js';
 import { sendRows } from '../utils/csv.js';
+import fs from 'node:fs';
+import { photoAbs, savePhoto, removePhoto, photoDataUrl, photoField, detectImage } from '../utils/photo.js';
+import { assertAdmissionOpen } from './admissions.js';
 
 const r = Router();
 r.use(authenticate);
 
 const BASE = `SELECT s.id, s.admission_no, s.name, s.mobile, s.dob, s.gender, s.blood_group, s.address, s.guardian_name,
-  s.class_id, s.roll_no, s.id_card_no, s.status, s.admitted_on, s.deactivation_reason, s.deactivated_role,
+  s.class_id, s.roll_no, s.id_card_no, s.status, s.admitted_on, (s.photo_path IS NOT NULL) AS has_photo, s.admission_session_id, s.deactivation_reason, s.deactivated_role,
   c.name AS class_name, c.section AS section, c.name || '-' || c.section AS class_label
   FROM students s LEFT JOIN classes c ON c.id = s.class_id`;
 
@@ -67,6 +70,8 @@ function studentPayload(b, existing = {}) {
 
 r.post('/', requireRole('admin'), ah((req, res) => {
   const v = studentPayload(req.body);
+  const sessionId = int(req.body.admission_session_id, 'admission session', { required: false, min: 1 });
+  if (sessionId) assertAdmissionOpen(sessionId); // throws 400 when the session is closed, outside its dates, or full
   const out = tx(() => {
     const adm = str(req.body.admission_no, 'admission no', { required: false, max: 30 })
       || nextSeq('admission', `ADM${new Date().getFullYear()}`, 4);
@@ -78,10 +83,10 @@ r.post('/', requireRole('admin'), ah((req, res) => {
         v.name, `${adm.toLowerCase()}@students.local`, bcrypt.hashSync(pwd, 10), 'student', req.user.id);
       userId = info.lastInsertRowid; studentCred = { login: adm, temp_password: pwd };
     }
-    const info = run(`INSERT INTO students(admission_no, name, mobile, dob, gender, blood_group, address, guardian_name, class_id, roll_no, user_id, id_card_no, admitted_on)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?, COALESCE(?, date('now')))`,
+    const info = run(`INSERT INTO students(admission_no, name, mobile, dob, gender, blood_group, address, guardian_name, class_id, roll_no, user_id, id_card_no, admitted_on, admission_session_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?, COALESCE(?, date('now')), ?)`,
       adm, v.name, v.mobile, v.dob, v.gender, v.blood_group, v.address, v.guardian_name, v.class_id, v.roll_no, userId, idCard,
-      date(req.body.admitted_on, 'admitted_on', { required: false }));
+      date(req.body.admitted_on, 'admitted_on', { required: false }), sessionId);
     const sid = info.lastInsertRowid;
     let parentCred = null;
     if (req.body.create_parent) {
@@ -181,6 +186,42 @@ r.post('/:id/reset-login', requireRole('admin'), ah((req, res) => {
   res.json({ login: s.admission_no, temp_password: pwd });
 }));
 
+// ------------------------------------------------------------------------- photo
+// Admin + class teacher can change the photo; anyone who may see the student can view it.
+r.get('/:id/photo', ah((req, res) => {
+  const { student } = studentAccess(req.user, req.params.id);
+  const rel = get('SELECT photo_path FROM students WHERE id = ?', student.id)?.photo_path;
+  const abs = photoAbs(rel);
+  if (!abs || !fs.existsSync(abs)) throw notFound('No photo on file');
+  const buf = fs.readFileSync(abs);
+  const kind = detectImage(buf);
+  if (!kind) throw notFound('No photo on file');
+  res.set('Cache-Control', 'private, no-cache');
+  res.type(kind.mime).send(buf);
+}));
+
+r.post('/:id/photo', photoField, ah((req, res) => {
+  const { student, level } = studentAccess(req.user, req.params.id);
+  if (!canManage(level)) throw forbidden('Only the school office or the class teacher can change this photo');
+  if (!req.file) throw bad('Choose a photo to upload');
+  const old = get('SELECT photo_path FROM students WHERE id = ?', student.id)?.photo_path;
+  const rel = savePhoto(student.id, req.file.buffer);
+  run('UPDATE students SET photo_path = ? WHERE id = ?', rel, student.id);
+  removePhoto(old);
+  audit(req, 'update_student_photo', 'student', student.id);
+  res.json({ ok: true, has_photo: true });
+}));
+
+r.delete('/:id/photo', ah((req, res) => {
+  const { student, level } = studentAccess(req.user, req.params.id);
+  if (!canManage(level)) throw forbidden('Only the school office or the class teacher can remove this photo');
+  const old = get('SELECT photo_path FROM students WHERE id = ?', student.id)?.photo_path;
+  run('UPDATE students SET photo_path = NULL WHERE id = ?', student.id);
+  removePhoto(old);
+  audit(req, 'remove_student_photo', 'student', student.id);
+  res.json({ ok: true, has_photo: false });
+}));
+
 // ------------------------------------------------------------------------- ID card
 r.get('/:id/idcard', ah((req, res) => {
   const { student } = studentAccess(req.user, req.params.id);
@@ -189,7 +230,10 @@ r.get('/:id/idcard', ah((req, res) => {
     || get('SELECT * FROM id_templates WHERE is_default = 1') || get('SELECT * FROM id_templates LIMIT 1');
   const full = get(`${BASE} WHERE s.id = ?`, student.id);
   const school = Object.fromEntries(all("SELECT key, value FROM settings WHERE key IN ('school_name','school_address','school_phone')").map((x) => [x.key, x.value]));
-  res.json({ student: full, template, school, qr: `SMS|${full.id_card_no}|${full.admission_no}|${full.mobile}` });
+  // Photo is inlined as a data: URL so the printed card needs no further requests. Honours the template's show_photo switch.
+  const rel = get('SELECT photo_path FROM students WHERE id = ?', student.id)?.photo_path;
+  const photo_data = template?.show_photo === 0 ? null : photoDataUrl(rel);
+  res.json({ student: { ...full, photo_data }, template, school, qr: `SMS|${full.id_card_no}|${full.admission_no}|${full.mobile}` });
 }));
 
 export default r;

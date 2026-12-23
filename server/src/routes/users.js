@@ -7,6 +7,7 @@ import { audit } from '../utils/audit.js';
 import { notify } from '../utils/notify.js';
 import { ensureEmployee } from '../utils/hr.js';
 import { tempPassword, publicUser } from './auth.js';
+import { queueEmail, welcomeEmail, passwordChangedEmail } from '../utils/mail.js';
 
 const r = Router();
 r.use(authenticate);
@@ -47,7 +48,10 @@ r.post('/', ah((req, res) => {
     return info.lastInsertRowid;
   });
   audit(req, 'create_user', 'user', id, { role });
-  res.status(201).json({ id, temp_password: b.password ? undefined : pwd, message: 'Account created and active.' });
+  // Welcome e-mail with the login (and temporary password when one was generated) — only if the account has an address.
+  const welcome = welcomeEmail({ name, login: email || mob, tempPassword: b.password ? null : pwd });
+  const mailed = queueEmail(email, welcome.subject, welcome.body);
+  res.status(201).json({ id, temp_password: b.password ? undefined : pwd, emailed: mailed, message: 'Account created and active.' });
 }));
 
 r.put('/:id', ah((req, res) => {
@@ -117,7 +121,9 @@ r.post('/:id/reset-password', ah((req, res) => {
   const pwd = tempPassword();
   run('UPDATE users SET password_hash = ?, must_change_password = 1, token_version = token_version + 1 WHERE id = ?', bcrypt.hashSync(pwd, 10), u.id);
   audit(req, 'reset_password', 'user', u.id);
-  res.json({ temp_password: pwd });
+  const mail = passwordChangedEmail({ name: u.name, byAdmin: true, tempPassword: pwd });
+  const emailed = queueEmail(u.email, mail.subject, mail.body);
+  res.json({ temp_password: pwd, emailed });
 }));
 
 // parent <-> student links
