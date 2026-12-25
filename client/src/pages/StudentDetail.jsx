@@ -16,11 +16,11 @@ function Qr({ text }) {
 }
 
 export function IdCard({ data }) {
-  const { student: s, template: t, school } = data; const land = t?.orientation === 'landscape'; const col = t?.primary_color || '#4f46e5'; const acc = t?.accent_color || '#f59e0b';
+  const { student: s, template: t, school, brand } = data; const land = t?.orientation === 'landscape'; const col = t?.primary_color || '#4f46e5'; const acc = t?.accent_color || '#f59e0b';
   const meta = (<div className="meta"><div>Class</div><span>{s.class_label || '-'}</span><div>Admission</div><span>{s.admission_no}</span><div>DOB</div><span>{fdate(s.dob)}</span>{t?.show_blood_group ? <><div>Blood</div><span>{s.blood_group || '-'}</span></> : null}{t?.show_guardian ? <><div>Guardian</div><span>{s.guardian_name || '-'}</span></> : null}<div>Mobile</div><span>{s.mobile}</span>{t?.show_address ? <><div>Address</div><span>{s.address || '-'}</span></> : null}</div>);
   return (
     <div className={`idcard ${land ? 'landscape' : ''}`}>
-      <div className="top" style={{ background: `linear-gradient(135deg, ${col}, ${acc})` }}><b>{school.school_name}</b><small>Student identity card</small></div>
+      <div className="top" style={{ background: `linear-gradient(135deg, ${col}, ${acc})` }}>{brand?.logo_url && <img className="id-logo" src={brand.logo_url} alt="" />}<b>{brand?.name || school.school_name}{brand?.branch && !brand.branch.is_main ? ` · ${brand.branch.name}` : ''}</b><small>Student identity card</small></div>
       <div className="body"><div className="photo" style={{ color: col }}>{s.photo_data ? <img src={s.photo_data} alt="" /> : s.name.split(' ').map((x) => x[0]).slice(0, 2).join('')}</div><h4>{s.name}</h4><div style={{ color: col, fontWeight: 800, fontSize: 12 }}>{s.id_card_no}</div>{meta}<Qr text={data.qr} /></div>
       <div className="foot" style={{ background: col }}>{t?.footer_text}{school.school_phone ? ` · ${school.school_phone}` : ''}</div>
     </div>

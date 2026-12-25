@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Plus, Pencil, Trash2, Play, Clock, Download, DatabaseBackup, CheckCircle2, XCircle, Star, Mail, MessageSquare } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ImagePlus, Plus, Pencil, Trash2, Play, Clock, Download, DatabaseBackup, CheckCircle2, XCircle, Star, Mail, MessageSquare } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { useFetch } from '../lib/hooks.js';
 import { Alert, Badge, Button, Card, Empty, FormModal, Input, Loading, PageHead, Select, SearchBox, StatusBadge, Table, Tabs, useConfirm, useToast } from '../components/ui.jsx';
 import { IdCard } from './StudentDetail.jsx';
-import { fdatetime, ago, cap } from '../lib/format.js';
+import { fdatetime, fdate, ago, cap, money } from '../lib/format.js';
 
 /* ---------- ID templates ---------- */
 function Templates() {
@@ -45,12 +46,34 @@ function Audit() {
 
 /* ---------- settings ---------- */
 function Settings() {
-  const { reloadSettings } = useAuth(); const toast = useToast(); const { data, loading } = useFetch('/system/settings'); const [f, setF] = useState(null); const v = f || data || {}; const set = (k) => (x) => setF({ ...v, [k]: x });
+  const { reloadSettings } = useAuth(); const toast = useToast(); const { data, loading, reload } = useFetch('/system/settings'); const [f, setF] = useState(null); const [busy, setBusy] = useState(false); const [ver, setVer] = useState(0); const v = f || data || {}; const set = (k) => (x) => setF({ ...v, [k]: x });
+  const logo = async (e) => {
+    const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
+    try { const fd = new FormData(); fd.append('logo', file); await api.upload('/system/logo', fd); await reloadSettings(); setVer((n) => n + 1); reload(); toast('Logo saved. It now appears on receipts, ID cards, reports and letters'); } catch (er) { toast(er.message, 'bad'); }
+  };
+  const dropLogo = async () => { try { await api.del('/system/logo'); await reloadSettings(); setVer((n) => n + 1); reload(); toast('Logo removed'); } catch (er) { toast(er.message, 'bad'); } };
   if (loading) return <Loading />;
-  return <Card title="School settings"><form onSubmit={async (e) => { e.preventDefault(); try { await api.put('/system/settings', v); await reloadSettings(); toast('Settings saved'); } catch (er) { toast(er.message, 'bad'); } }}>
-    <div className="form-grid"><Input full label="School name" value={v.school_name || ''} onChange={set('school_name')} /><Input full label="Address" value={v.school_address || ''} onChange={set('school_address')} /><Input label="Phone" value={v.school_phone || ''} onChange={set('school_phone')} /><Input label="Academic year" value={v.academic_year || ''} onChange={set('academic_year')} placeholder="2026-27" /><Select label="Currency" value={v.currency || 'INR'} onChange={set('currency')} options={['INR', 'USD', 'EUR', 'GBP', 'AED', 'BDT']} />
-      <Input label="Late fee % (per overdue invoice)" type="number" value={v.late_fee_percent || ''} onChange={set('late_fee_percent')} hint="Applied once by the late-fee job" /><Input label="Fee reminder days before due" type="number" value={v.reminder_days_before || ''} onChange={set('reminder_days_before')} /><Input label="Fiscal year starts in month (1-12)" type="number" min="1" max="12" value={v.fiscal_start_month || ''} onChange={set('fiscal_start_month')} /></div>
-    <div style={{ marginTop: 16 }}><Button variant="primary" type="submit">Save settings</Button></div></form></Card>;
+  const save = async (e) => { e.preventDefault(); setBusy(true); try { const body = Object.fromEntries(Object.entries(v).filter(([k]) => !['logo_url', 'school_code'].includes(k))); await api.put('/system/settings', body); await reloadSettings(); setF(null); toast('Settings saved'); } catch (er) { toast(er.message, 'bad'); } finally { setBusy(false); } };
+  return <div className="stack">
+    <Card title="School logo">
+      <div className="row" style={{ gap: 18, alignItems: 'center' }}>
+        <div className="logo-box">{data?.logo_url ? <img src={`${data.logo_url}${data.logo_url.includes('?') ? '&' : '?'}v=${ver}`} alt="School logo" /> : <span className="muted small">No logo yet</span>}</div>
+        <div className="stack" style={{ gap: 8 }}>
+          <p className="muted small" style={{ margin: 0 }}>Shown on the sign-in page, ID cards, fee receipts, reports, attendance sheets, question papers and letters. PNG, JPEG or WEBP up to 2 MB, square works best.</p>
+          <div className="row"><label className="btn btn-primary"><ImagePlus size={16} /> {data?.logo_url ? 'Replace logo' : 'Upload logo'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={logo} /></label>{data?.logo_url && <Button variant="danger" onClick={dropLogo}>Remove</Button>}</div>
+          <div className="small muted">School code for sign-in: <b className="mono">{data?.school_code}</b></div>
+        </div>
+      </div>
+    </Card>
+    <Card title="School profile and fees"><form onSubmit={save}>
+      <div className="form-grid"><Input full label="School name" value={v.school_name || ''} onChange={set('school_name')} required /><Input full label="Tagline" value={v.school_tagline || ''} onChange={set('school_tagline')} /><Input full label="Address" value={v.school_address || ''} onChange={set('school_address')} />
+        <Input label="Phone" value={v.school_phone || ''} onChange={set('school_phone')} /><Input label="E-mail" type="email" value={v.school_email || ''} onChange={set('school_email')} /><Input label="Principal" value={v.principal_name || ''} onChange={set('principal_name')} /><Input label="Registration no." value={v.registration_no || ''} onChange={set('registration_no')} />
+        <Input label="Website" value={v.website || ''} onChange={set('website')} /><Input label="Brand colour" type="color" value={v.brand_color || '#4f46e5'} onChange={set('brand_color')} />
+        <Input label="Academic year" value={v.academic_year || ''} onChange={set('academic_year')} placeholder="2026-27" /><Select label="Currency" value={v.currency || 'INR'} onChange={set('currency')} options={['INR', 'USD', 'EUR', 'GBP', 'AED', 'BDT']} />
+        <Input label="Time zone" value={v.timezone || ''} onChange={set('timezone')} placeholder="Asia/Kolkata" hint="Used for staff check-in times and late alerts" />
+        <Input label="Late fee % (per overdue invoice)" type="number" value={v.late_fee_percent || ''} onChange={set('late_fee_percent')} hint="Applied once by the late-fee job" /><Input label="Fee reminder days before due" type="number" value={v.reminder_days_before || ''} onChange={set('reminder_days_before')} /><Input label="Fiscal year starts in month (1-12)" type="number" min="1" max="12" value={v.fiscal_start_month || ''} onChange={set('fiscal_start_month')} /></div>
+      <div style={{ marginTop: 16 }}><Button variant="primary" type="submit" loading={busy}>Save settings</Button></div></form></Card>
+  </div>;
 }
 
 /* ---------- backups & outbox ---------- */
@@ -67,9 +90,22 @@ function Outbox() {
     <Table loading={loading} rows={data?.rows} empty="No messages yet" columns={[{ title: '', render: (m) => m.channel === 'sms' ? <MessageSquare size={16} /> : <Mail size={16} /> }, { title: 'To', key: 'to_addr' }, { title: 'Message', render: (m) => <div>{m.subject && <b>{m.subject}</b>}<div className="muted small">{m.body}</div></div> }, { title: 'When', render: (m) => ago(m.created_at) }, { title: 'Status', render: (m) => <StatusBadge status={m.status} /> }]} /></Card>;
 }
 
-const TITLES = { templates: ['ID card templates', 'Design the student ID card'], jobs: ['Scheduled jobs', 'Automations that run on a timer (cron)'], audit: ['Audit trail', 'Who did what, and when'], settings: ['Settings', 'School profile, fee rules and fiscal year'] };
-export default function System({ tab: initial = 'settings' }) {
-  const [tab, setTab] = useState(initial); const [t, s] = TITLES[tab] || TITLES.settings; const group = tab;
-  const tabs = [{ id: 'settings', label: 'Settings' }, { id: 'templates', label: 'ID templates' }, { id: 'jobs', label: 'Scheduled jobs' }, { id: 'audit', label: 'Audit trail' }, { id: 'backups', label: 'Backups' }, { id: 'outbox', label: 'Outbox' }];
-  return <><PageHead title={t || 'System'} sub={s} /><div style={{ marginBottom: 16 }}><Tabs value={group} onChange={setTab} tabs={tabs} /></div>{tab === 'templates' && <Templates />}{tab === 'jobs' && <Jobs />}{tab === 'audit' && <Audit />}{tab === 'settings' && <Settings />}{tab === 'backups' && <Backups />}{tab === 'outbox' && <Outbox />}</>;
+/* ---------- what VIDYORA has recorded against this school ---------- */
+function Charges() {
+  const { data, loading } = useFetch('/system/platform-charges');
+  if (loading) return <Loading />;
+  const t = data.totals;
+  return <div className="stack">
+    <div className="grid g3"><Card><div className="muted small">Paid by the school</div><b style={{ fontSize: 26 }}>{money(t.school_pays)}</b></Card><Card><div className="muted small">Covered by VIDYORA</div><b style={{ fontSize: 26 }}>{money(t.vidyora_covers)}</b></Card><Card><div className="muted small">Total running cost</div><b style={{ fontSize: 26 }}>{money(t.total)}</b></Card></div>
+    <Card title="Entries" pad={false}><Table rows={data.rows} empty="Nothing has been recorded for your school yet" columns={[{ title: 'Date', render: (x) => fdate(x.expense_date) }, { title: 'Item', render: (x) => <div><b>{cap(x.category)}</b>{x.description && <div className="muted small">{x.description}</div>}</div> }, { title: 'Paid by', render: (x) => <Badge tone={x.borne_by === 'school' ? 'warn' : 'ok'}>{x.borne_by === 'school' ? 'School' : 'VIDYORA'}</Badge> }, { title: 'Amount', render: (x) => money(x.amount) }]} /></Card>
+  </div>;
+}
+
+const TITLES = { charges: ['Platform charges', 'What the server, messages and services cost for your school, and who pays'], backups: ['Database backups', 'Nightly and on-demand copies of the school database'], outbox: ['Message outbox', 'SMS and e-mail queued by the system'], templates: ['ID card templates', 'Design the student ID card'], jobs: ['Scheduled jobs', 'Automations that run on a timer (cron)'], audit: ['Audit trail', 'Who did what, and when'], settings: ['Settings', 'School profile, fee rules and fiscal year'] };
+// The tab is the page address, so the sidebar links, the tab bar and the browser's back button always agree.
+const PATHS = { settings: '/settings', templates: '/id-templates', jobs: '/jobs', audit: '/audit', backups: '/backups', outbox: '/outbox', charges: '/platform-charges' };
+export default function System({ tab = 'settings' }) {
+  const nav = useNavigate(); const [t, s] = TITLES[tab] || TITLES.settings;
+  const tabs = [{ id: 'settings', label: 'Settings' }, { id: 'templates', label: 'ID templates' }, { id: 'jobs', label: 'Scheduled jobs' }, { id: 'audit', label: 'Audit trail' }, { id: 'backups', label: 'Backups' }, { id: 'outbox', label: 'Outbox' }, { id: 'charges', label: 'Platform charges' }];
+  return <><PageHead title={t || 'System'} sub={s} /><div style={{ marginBottom: 16 }}><Tabs value={tab} onChange={(id) => nav(PATHS[id] || '/settings')} tabs={tabs} /></div>{tab === 'templates' && <Templates />}{tab === 'jobs' && <Jobs />}{tab === 'audit' && <Audit />}{tab === 'settings' && <Settings />}{tab === 'backups' && <Backups />}{tab === 'outbox' && <Outbox />}{tab === 'charges' && <Charges />}</>;
 }

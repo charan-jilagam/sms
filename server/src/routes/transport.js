@@ -6,6 +6,7 @@ import { audit } from '../utils/audit.js';
 import { notify, parentIdsOf } from '../utils/notify.js';
 import { childIds, driverVehicle, studentAccess } from '../utils/access.js';
 import { haversine } from '../utils/geo.js';
+import { branchSql, pickBranch } from '../utils/branch.js';
 
 const r = Router();
 r.use(authenticate);
@@ -21,7 +22,7 @@ const VEH = `SELECT v.*, d.name AS driver_name, d.mobile AS driver_mobile, d.lic
    (SELECT COUNT(*) FROM trips t WHERE t.vehicle_id = v.id AND t.status = 'running') AS running
    FROM vehicles v LEFT JOIN employees d ON d.id = v.driver_employee_id LEFT JOIN employees cd ON cd.id = v.co_driver_employee_id`;
 
-r.get('/vehicles', requireRole('admin', 'finance'), ah((_req, res) => res.json({ rows: all(`${VEH} ORDER BY v.reg_no`) })));
+r.get('/vehicles', requireRole('admin', 'finance'), ah((req, res) => { const bs = branchSql(req, 'v.branch_id'); res.json({ rows: all(`${VEH} WHERE ${bs.sql} ORDER BY v.reg_no`, ...bs.params) }); }));
 function vehBody(b) {
   const d = int(b.driver_employee_id || null, 'driver', { required: false }), cd = int(b.co_driver_employee_id || null, 'co-driver', { required: false });
   if (d && !get("SELECT 1 x FROM employees WHERE id = ? AND type = 'driver'", d)) throw bad('Selected driver is not a driver employee');
@@ -30,7 +31,7 @@ function vehBody(b) {
     date(b.insurance_expiry || null, 'insurance expiry', { required: false }), date(b.fitness_expiry || null, 'fitness expiry', { required: false }), d, cd, oneOf(b.status || 'active', ['active', 'maintenance', 'inactive'], 'status')];
 }
 r.post('/vehicles', admin, ah((req, res) => {
-  const id = run('INSERT INTO vehicles(reg_no, model, capacity, insurance_expiry, fitness_expiry, driver_employee_id, co_driver_employee_id, status) VALUES (?,?,?,?,?,?,?,?)', ...vehBody(req.body)).lastInsertRowid;
+  const id = run('INSERT INTO vehicles(reg_no, model, capacity, insurance_expiry, fitness_expiry, driver_employee_id, co_driver_employee_id, status, branch_id) VALUES (?,?,?,?,?,?,?,?,?)', ...vehBody(req.body), pickBranch(req, req.body)).lastInsertRowid;
   audit(req, 'create_vehicle', 'vehicle', id); res.status(201).json({ id });
 }));
 r.put('/vehicles/:id', admin, ah((req, res) => {
@@ -44,17 +45,18 @@ r.delete('/vehicles/:id', admin, ah((req, res) => {
 }));
 
 // ------------------------------------------------------------------- routes
-r.get('/routes', requireRole('admin', 'finance', 'teacher'), ah((_req, res) => {
+r.get('/routes', requireRole('admin', 'finance', 'teacher'), ah((req, res) => {
+  const bs = branchSql(req, 'r.branch_id');
   const rows = all(`SELECT r.*, v.reg_no, d.name AS driver_name, (SELECT COUNT(*) FROM student_transport st WHERE st.route_id = r.id) AS riders
-    FROM routes r LEFT JOIN vehicles v ON v.id = r.vehicle_id LEFT JOIN employees d ON d.id = v.driver_employee_id ORDER BY r.name`);
+    FROM routes r LEFT JOIN vehicles v ON v.id = r.vehicle_id LEFT JOIN employees d ON d.id = v.driver_employee_id WHERE ${bs.sql} ORDER BY r.name`, ...bs.params);
   for (const x of rows) x.stops = all('SELECT * FROM route_stops WHERE route_id = ? ORDER BY seq', x.id);
   res.json({ rows });
 }));
 r.post('/routes', admin, ah((req, res) => {
   const b = req.body;
   const id = tx(() => {
-    const rid = run('INSERT INTO routes(name, via, vehicle_id, start_time, end_time, fare) VALUES (?,?,?,?,?,?)', str(b.name, 'Route name', { max: 80 }), str(b.via, 'Via details', { required: false, max: 300 }),
-      int(b.vehicle_id || null, 'vehicle', { required: false }), str(b.start_time, 'start', { required: false, max: 5 }), str(b.end_time, 'end', { required: false, max: 5 }), num(b.fare ?? 0, 'Fare', { min: 0 })).lastInsertRowid;
+    const rid = run('INSERT INTO routes(name, via, vehicle_id, start_time, end_time, fare, branch_id) VALUES (?,?,?,?,?,?,?)', str(b.name, 'Route name', { max: 80 }), str(b.via, 'Via details', { required: false, max: 300 }),
+      int(b.vehicle_id || null, 'vehicle', { required: false }), str(b.start_time, 'start', { required: false, max: 5 }), str(b.end_time, 'end', { required: false, max: 5 }), num(b.fare ?? 0, 'Fare', { min: 0 }), pickBranch(req, b)).lastInsertRowid;
     (b.stops || []).forEach((s, i) => run('INSERT INTO route_stops(route_id, name, lat, lng, seq, pickup_time) VALUES (?,?,?,?,?,?)', rid, str(s.name, 'Stop name', { max: 80 }), num(s.lat ?? null, 'lat', { required: false, min: -90, max: 90 }), num(s.lng ?? null, 'lng', { required: false, min: -180, max: 180 }), i + 1, s.pickup_time || null));
     return rid;
   });
@@ -161,12 +163,23 @@ function liveFor(vehicleId) {
   const trip = get("SELECT t.id, t.kind, t.started_at, r.name AS route_name FROM trips t LEFT JOIN routes r ON r.id = t.route_id WHERE t.vehicle_id = ? AND t.status = 'running'", vehicleId);
   return { vehicle: v, location: loc || null, trip: trip || null };
 }
-r.get('/fleet', requireRole('admin'), ah((_req, res) => {
-  const rows = all('SELECT id FROM vehicles ORDER BY reg_no').map((v) => ({
+r.get('/fleet', requireRole('admin'), ah((req, res) => {
+  const bs = branchSql(req, 'branch_id');
+  const rows = all(`SELECT id FROM vehicles WHERE ${bs.sql} ORDER BY reg_no`, ...bs.params).map((v) => ({
     ...liveFor(v.id), route: get('SELECT r.id, r.name FROM routes r WHERE r.vehicle_id = ?', v.id),
     stops: all('SELECT rs.* FROM route_stops rs JOIN routes r ON r.id = rs.route_id WHERE r.vehicle_id = ? ORDER BY rs.seq', v.id),
   }));
   res.json({ rows });
+}));
+/** The path a running trip has taken so far: at most ~200 points, evenly thinned (for the map line). */
+function trailOf(vehicleId, tripId) {
+  const pts = all('SELECT lat, lng FROM bus_location_history WHERE vehicle_id = ? AND trip_id = ? ORDER BY id', vehicleId, tripId);
+  const step = Math.max(1, Math.ceil(pts.length / 200)); return pts.filter((_, i) => i % step === 0 || i === pts.length - 1).map((x) => [x.lat, x.lng]);
+}
+r.get('/trail/:vehicleId', admin, ah((req, res) => {
+  const trip = req.query.trip_id ? get('SELECT * FROM trips WHERE id = ? AND vehicle_id = ?', req.query.trip_id, req.params.vehicleId) : get('SELECT * FROM trips WHERE vehicle_id = ? ORDER BY id DESC LIMIT 1', req.params.vehicleId);
+  if (!trip) return res.json({ trip: null, trail: [] });
+  res.json({ trip: { id: trip.id, kind: trip.kind, status: trip.status, started_at: trip.started_at, ended_at: trip.ended_at }, trail: trailOf(trip.vehicle_id, trip.id) });
 }));
 r.get('/live/student/:id', ah((req, res) => {
   const { student } = studentAccess(req.user, req.params.id);
@@ -178,7 +191,10 @@ r.get('/live/student/:id', ah((req, res) => {
   const live = t.vehicle_id ? liveFor(t.vehicle_id) : { location: null, trip: null };
   const myStop = stops.find((s) => s.id === t.stop_id) || null;
   const distance = live.location && myStop?.lat != null ? Math.round(haversine(live.location.lat, live.location.lng, myStop.lat, myStop.lng)) : null;
-  res.json({ assigned: true, route: { id: t.route_id, name: t.route_name, via: t.via, start_time: t.start_time, end_time: t.end_time }, stops, my_stop: myStop, vehicle: veh, ...live, distance_to_stop_m: distance });
+  const speedKmh = Math.max(15, Math.min(60, (live.location?.speed ?? 0) * 3.6 || 25));   // GPS speed is m/s; assume a city pace when the bus is standing or unknown
+  const eta = distance !== null && live.trip ? Math.max(1, Math.round((distance / 1000 / speedKmh) * 60)) : null;
+  const trail = live.trip ? trailOf(t.vehicle_id, live.trip.id) : [];
+  res.json({ assigned: true, eta_minutes: eta, trail, route: { id: t.route_id, name: t.route_name, via: t.via, start_time: t.start_time, end_time: t.end_time }, stops, my_stop: myStop, vehicle: veh, ...live, distance_to_stop_m: distance });
 }));
 
 export default r;

@@ -1,6 +1,7 @@
+import { BrandHead, PrintModal } from '../components/brand.jsx';
 import { usePageTab } from '../lib/hooks.js';
 import { useMemo, useState } from 'react';
-import { Plus, Wand2, Printer, CreditCard, Download, Tag, Percent, Ban, Pencil, Trash2, Smartphone, Landmark, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Plus, Wand2, CreditCard, Download, Tag, Percent, Ban, Pencil, Trash2, Smartphone, Landmark, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { useFetch } from '../lib/hooks.js';
@@ -10,18 +11,23 @@ import { fdate, fdatetime, money, today, addDays } from '../lib/format.js';
 
 export function Receipt({ id, onClose }) {
   const { data, loading } = useFetch(`/fees/receipt/${id}`);
+  const p = data?.payment;
   return (
-    <Modal title="Payment receipt" onClose={onClose} footer={<><Button onClick={onClose}>Close</Button><Button variant="primary" icon={Printer} onClick={() => window.print()}>Print</Button></>}>
-      {loading ? <Loading rows={2} /> : data && <div className="print-area" style={{ padding: 8 }}>
-        <div className="center"><h3>{data.school.school_name}</h3><div className="muted small">{data.school.school_address}</div><div className="badge b-ok" style={{ marginTop: 10 }}><CheckCircle2 size={14} /> PAID</div></div>
-        <hr className="sep" />
-        <dl className="kv"><dt>Receipt no.</dt><dd><b>{data.payment.receipt_no}</b></dd><dt>Date</dt><dd>{fdatetime(data.payment.paid_at)}</dd><dt>Student</dt><dd>{data.student.name} ({data.student.admission_no})</dd><dt>Class</dt><dd>{data.student.class_label || '-'}</dd>
-          <dt>Invoice</dt><dd>{data.payment.invoice_no} · {data.payment.description}</dd><dt>Payment mode</dt><dd style={{ textTransform: 'capitalize' }}>{data.payment.method}{data.payment.reference ? ` · Ref ${data.payment.reference}` : ''}</dd>
-          {data.payment.status === 'refunded' && <><dt>Status</dt><dd><Badge tone="bad">Refunded</Badge></dd></>}</dl>
-        <hr className="sep" /><div className="row between"><span>Amount paid</span><b style={{ fontSize: 24 }}>{money(data.payment.amount)}</b></div>
-        <div className="row between muted small"><span>Balance on this invoice</span><span>{money(data.balance.balance)}</span></div>
-      </div>}
-    </Modal>
+    <PrintModal title="Payment receipt" size="" onClose={onClose}>
+      {loading ? <Loading rows={2} /> : data && <>
+        <BrandHead brand={data.brand} title="FEE RECEIPT" sub={data.mode} />
+        <div className="center" style={{ margin: '10px 0' }}><span className={`badge ${p.status === 'refunded' ? 'b-bad' : data.balance.balance <= 0.005 ? 'b-ok' : 'b-warn'}`}><CheckCircle2 size={14} /> {data.status_label}</span></div>
+        <dl className="kv"><dt>Receipt no.</dt><dd><b>{p.receipt_no}</b></dd><dt>Date</dt><dd>{fdatetime(p.paid_at)}</dd><dt>Student</dt><dd>{data.student.name} ({data.student.admission_no})</dd><dt>Class</dt><dd>{data.student.class_label || '-'}</dd>
+          {data.student.guardian_name && <><dt>Parent / guardian</dt><dd>{data.student.guardian_name}</dd></>}
+          <dt>Invoice</dt><dd>{p.invoice_no} · {p.description}</dd><dt>Payment mode</dt><dd style={{ textTransform: 'capitalize' }}>{p.method} · {data.mode}{p.reference ? ` · Ref ${p.reference}` : ''}</dd>
+          {p.note && <><dt>Note</dt><dd>{p.note}</dd></>}{p.collected_by_name && <><dt>Received by</dt><dd>{p.collected_by_name}</dd></>}</dl>
+        <hr className="sep" /><div className="row between"><span>Amount paid</span><b style={{ fontSize: 24 }}>{money(p.amount)}</b></div>
+        <div className="small" style={{ marginTop: 4 }}>{data.amount_in_words}</div>
+        <div className="row between muted small" style={{ marginTop: 8 }}><span>Balance on this invoice</span><span>{money(data.balance.balance)}</span></div>
+        <div className="sign-row"><span>Parent signature</span><span>Cashier / Seal</span></div>
+        <p className="muted small center" style={{ marginTop: 14 }}>This is a computer generated receipt.</p>
+      </>}
+    </PrintModal>
   );
 }
 
@@ -98,11 +104,12 @@ function StructForm({ s, classes, onClose, onDone }) {
 }
 
 function Collect({ inv, onClose, onDone }) {
-  const [f, setF] = useState({ amount: inv.balance, method: 'cash', reference: '' }); const set = (k) => (v) => setF((x) => ({ ...x, [k]: v })); const key = useMemo(() => `ctr-${inv.invoice_id}-${Date.now()}`, [inv.invoice_id]);
-  return <FormModal title={`Collect fee: ${inv.student_name}`} submitLabel="Record payment" onClose={onClose} onSubmit={async () => { const r = await api.post('/fees/pay', { invoice_id: inv.invoice_id, ...f, idempotency_key: key }); onDone(r.payment); }}>
+  const [f, setF] = useState({ amount: inv.balance, method: 'cash', reference: '', paid_on: today(), note: '' }); const set = (k) => (v) => setF((x) => ({ ...x, [k]: v })); const key = useMemo(() => `ctr-${inv.invoice_id}-${Date.now()}`, [inv.invoice_id]);
+  return <FormModal title={`Offline payment: ${inv.student_name}`} submitLabel="Record payment" onClose={onClose} onSubmit={async () => { const r = await api.post('/fees/pay', { invoice_id: inv.invoice_id, ...f, idempotency_key: key }); onDone(r.payment); }}>
     <div className="card card-pad"><div className="row between"><div><b>{inv.description}</b><div className="muted small">{inv.invoice_no} · due {fdate(inv.due_date)}</div></div><div className="right"><div className="muted small">Balance</div><b style={{ fontSize: 20 }}>{money(inv.balance)}</b></div></div></div>
     <div className="form-grid"><Input label="Amount *" type="number" min="1" max={inv.balance} value={f.amount} onChange={set('amount')} required /><Select label="Mode" value={f.method} onChange={set('method')} options={[{ value: 'cash', label: 'Cash' }, { value: 'upi', label: 'UPI' }, { value: 'card', label: 'Card' }, { value: 'netbanking', label: 'Net banking' }, { value: 'cheque', label: 'Cheque' }]} />
-      <Input full label="Reference (txn id / cheque no.)" value={f.reference} onChange={set('reference')} /></div>
+      <Input label="Reference (txn id / cheque no.)" value={f.reference} onChange={set('reference')} /><Input label="Received on" type="date" max={today()} value={f.paid_on} onChange={set('paid_on')} hint="Change it for a payment received on an earlier day" />
+      <Input full label="Note (optional)" value={f.note} onChange={set('note')} maxLength={160} /></div>
     <p className="hint" style={{ margin: 0 }}>Submitting twice is safe. Duplicate clicks create a single receipt.</p></FormModal>;
 }
 

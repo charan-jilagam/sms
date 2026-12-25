@@ -5,6 +5,7 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../utils/audit.js';
 import { childIds, teacherClasses } from '../utils/access.js';
 import { generateTimetable } from '../utils/timetable.js';
+import { branchSql, pickBranch } from '../utils/branch.js';
 
 const r = Router();
 r.use(authenticate);
@@ -16,7 +17,8 @@ r.get('/classes', ah((req, res) => {
     const ids = childIds(req.user);
     where = `c.id IN (SELECT class_id FROM students WHERE id IN (${ids.map(() => '?').join(',') || 'NULL'}))`; p.push(...ids);
   } else if (req.user.role === 'driver') where = '0=1';
-  const rows = all(`SELECT c.id, c.name, c.section, c.name || '-' || c.section AS label, c.room, c.capacity, c.class_teacher_id,
+  const bs = branchSql(req, 'c.branch_id'); where += ` AND ${bs.sql}`; p.push(...bs.params);
+  const rows = all(`SELECT c.id, c.name, c.section, c.name || '-' || c.section AS label, c.room, c.capacity, c.class_teacher_id, COALESCE(c.branch_id, 1) AS branch_id,
     u.name AS class_teacher, (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.status='active') AS students
     FROM classes c LEFT JOIN users u ON u.id = c.class_teacher_id WHERE ${where} ORDER BY c.name, c.section`, ...p);
   if (req.user.role === 'teacher' && req.query.mine) {
@@ -35,13 +37,13 @@ function classBody(b, ex = {}) {
 }
 r.post('/classes', requireRole('admin'), ah((req, res) => {
   const v = classBody(req.body);
-  const id = run('INSERT INTO classes(name, section, class_teacher_id, room, capacity) VALUES (?,?,?,?,?)', v.name, v.section, v.ct, v.room, v.capacity).lastInsertRowid;
+  const id = run('INSERT INTO classes(name, section, class_teacher_id, room, capacity, branch_id) VALUES (?,?,?,?,?,?)', v.name, v.section, v.ct, v.room, v.capacity, pickBranch(req, req.body)).lastInsertRowid;
   audit(req, 'create_class', 'class', id); res.status(201).json({ id });
 }));
 r.put('/classes/:id', requireRole('admin'), ah((req, res) => {
   const ex = get('SELECT * FROM classes WHERE id = ?', req.params.id); if (!ex) throw notFound();
   const v = classBody(req.body, ex);
-  run('UPDATE classes SET name=?, section=?, class_teacher_id=?, room=?, capacity=? WHERE id=?', v.name, v.section, v.ct, v.room, v.capacity, ex.id);
+  run('UPDATE classes SET name=?, section=?, class_teacher_id=?, room=?, capacity=?, branch_id=? WHERE id=?', v.name, v.section, v.ct, v.room, v.capacity, req.body.branch_id ? pickBranch({ branchId: null }, req.body) : (ex.branch_id ?? 1), ex.id);
   audit(req, 'update_class', 'class', ex.id, { class_teacher_id: v.ct }); res.json({ ok: true });
 }));
 r.delete('/classes/:id', requireRole('admin'), ah((req, res) => {

@@ -26,7 +26,7 @@ r.get('/', ah((req, res) => {
   if (req.query.status) { where.push('status = ?'); p.push(req.query.status); }
   if (req.query.q) { where.push('(name LIKE ? OR email LIKE ? OR mobile LIKE ?)'); const l = `%${req.query.q}%`; p.push(l, l, l); }
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const rows = all(`SELECT id, name, email, mobile, role, status, meta, last_login_at, created_at FROM users ${w} ORDER BY
+  const rows = all(`SELECT id, name, email, mobile, role, status, meta, branch_id, last_login_at, created_at FROM users ${w} ORDER BY
     CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT ? OFFSET ?`, ...p, limit, offset);
   const total = get(`SELECT COUNT(*) n FROM users ${w}`, ...p).n;
   res.json({ rows: rows.map((u) => ({ ...u, meta: u.meta ? JSON.parse(u.meta) : null })), total });
@@ -39,12 +39,14 @@ r.post('/', ah((req, res) => {
   const email = str(b.email, 'Email', { required: false, max: 120 });
   const mob = vMobile(b.mobile, 'mobile', { required: !email });
   const pwd = b.password ? str(b.password, 'Password', { min: 8 }) : tempPassword();
+  const branchId = b.branch_id ? int(b.branch_id, 'branch', { min: 1 }) : (req.user.branch_id || null);
+  if (branchId && !get('SELECT 1 x FROM branches WHERE id = ?', branchId)) throw notFound('Branch not found');
   const id = tx(() => {
     const info = run(
-      "INSERT INTO users(name, email, mobile, password_hash, role, status, must_change_password, created_by) VALUES (?,?,?,?,?, 'active', 1, ?)",
-      name, email, mob, bcrypt.hashSync(pwd, 10), role, req.user.id,
+      "INSERT INTO users(name, email, mobile, password_hash, role, status, must_change_password, created_by, branch_id) VALUES (?,?,?,?,?, 'active', 1, ?, ?)",
+      name, email, mob, bcrypt.hashSync(pwd, 10), role, req.user.id, branchId,
     );
-    ensureEmployee({ id: info.lastInsertRowid, name, mobile: mob, role });
+    ensureEmployee({ id: info.lastInsertRowid, name, mobile: mob, role, branch_id: branchId });
     return info.lastInsertRowid;
   });
   audit(req, 'create_user', 'user', id, { role });

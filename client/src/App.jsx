@@ -1,11 +1,15 @@
 import { lazy, useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './lib/auth.jsx';
 import { ChildProvider } from './lib/child.jsx';
 import Layout from './components/Layout.jsx';
 import { Loading } from './components/ui.jsx';
 import Login from './pages/Login.jsx';
+import { Suspense } from 'react';
 import ResetPassword from './pages/ResetPassword.jsx';
+import Landing from './pages/Landing.jsx';
+import Apply, { Track } from './pages/Apply.jsx';
+import { FeaturesProvider, useFeatures } from './lib/features.jsx';
 
 const P = (f) => lazy(f);
 const Dashboard = P(() => import('./pages/Dashboard.jsx'));
@@ -35,6 +39,20 @@ const System = P(() => import('./pages/System.jsx'));
 const Notifications = P(() => import('./pages/Notifications.jsx'));
 const Profile = P(() => import('./pages/Profile.jsx'));
 const Admissions = P(() => import('./pages/Admissions.jsx'));
+const Schools = P(() => import('./pages/Schools.jsx'));
+const Branches = P(() => import('./pages/Branches.jsx'));
+const FeeDesk = P(() => import('./pages/FeeDesk.jsx'));
+const Lessons = P(() => import('./pages/Lessons.jsx'));
+const QuestionPapers = P(() => import('./pages/QuestionPapers.jsx'));
+const Care = P(() => import('./pages/Care.jsx'));
+const Uniforms = P(() => import('./pages/Uniforms.jsx'));
+const Activities = P(() => import('./pages/Activities.jsx'));
+const StaffAttendance = P(() => import('./pages/StaffAttendance.jsx'));
+const FacultyLive = P(() => import('./pages/FacultyLive.jsx'));
+const MyAttendance = P(() => import('./pages/MyAttendance.jsx'));
+const HRLetters = P(() => import('./pages/HRLetters.jsx'));
+const Kiosk = P(() => import('./pages/Kiosk.jsx'));
+const Platform = P(() => import('./pages/Platform.jsx'));
 
 const ALL = ['admin', 'teacher', 'finance', 'parent', 'student', 'driver'];
 const STAFF = ['admin', 'teacher'];
@@ -42,13 +60,21 @@ const FAMILY = ['parent', 'student'];
 
 function Guard({ roles = ALL, children }) {
   const { user } = useAuth();
+  const { pathOn } = useFeatures();
+  const loc = useLocation();
   if (!roles.includes(user.role)) return <Navigate to="/" replace />;
+  if (user.role !== 'superadmin' && !pathOn(loc.pathname)) return <FeatureOff />;
   return children;
+}
+/** A screen the group owner has not included in this school's plan. */
+function FeatureOff() {
+  return <div className="card" style={{ maxWidth: 560, margin: '40px auto', textAlign: 'center', padding: 32 }}><h2>This screen is not part of your plan</h2><p className="muted">VIDYORA has not switched this feature on for your school. Please contact VIDYORA if you would like it added.</p><Link className="btn btn-primary" to="/">Back to dashboard</Link></div>;
 }
 const R = (path, el, roles) => <Route path={path} element={<Guard roles={roles}>{el}</Guard>} />;
 
 // Pages that work without signing in.
 const PUBLIC_PATHS = ['/forgot-password', '/reset-password'];
+const STAFF_ROLES = ['admin', 'teacher', 'finance', 'driver'];
 
 /**
  * Home page. The first time a browser tab opens the app, it resumes the page the user was last on
@@ -73,14 +99,26 @@ function HomeOrResume() {
 export default function App() {
   const { user, booting } = useAuth();
   const loc = useLocation();
+  // The gate tablet is not signed in as a person: it carries a device key instead.
+  if (loc.pathname === '/kiosk') return <Suspense fallback={<Loading />}><Kiosk /></Suspense>;
   if (booting) return <div style={{ display: 'grid', placeItems: 'center', height: '100vh' }}><Loading rows={2} /></div>;
-  if (!user) return PUBLIC_PATHS.includes(loc.pathname) ? <ResetPassword /> : <Login />;
+  if (!user) {
+    // Pages anyone can open: the landing page, the admission form and its tracker, then the sign-in page for everything else.
+    if (PUBLIC_PATHS.includes(loc.pathname)) return <ResetPassword />;
+    if (loc.pathname === '/') return <Landing />;
+    if (loc.pathname === '/apply') return <Apply />;
+    if (loc.pathname === '/apply/track') return <Track />;
+    return <Login />;
+  }
+  if (user.role === 'superadmin') return (
+    <Routes><Route element={<Layout />}><Route index element={<Schools />} /><Route path="features" element={<Platform tab="features" />} /><Route path="costs" element={<Platform tab="costs" />} /><Route path="announcements" element={<Platform tab="announcements" />} /><Route path="*" element={<Navigate to="/" replace />} /></Route></Routes>
+  );
   if (user.must_change_password) return (
     <ChildProvider><Routes><Route element={<Layout />}><Route path="*" element={<Profile forced />} /></Route></Routes></ChildProvider>
   );
   // Suspense lives inside <Layout> (around its <Outlet/>), so the sidebar and header stay on screen while a page chunk loads.
   return (
-    <ChildProvider>
+    <ChildProvider><FeaturesProvider>
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<HomeOrResume />} />
@@ -108,15 +146,29 @@ export default function App() {
             {R('admissions', <Admissions />, ['admin'])}
             {R('my-work', <MyWork />, ['teacher', 'finance', 'driver'])}
             {R('approvals', <Approvals />, ['admin'])}
+            {R('branches', <Branches />, ['admin'])}
+            {R('fee-desk', <FeeDesk />, ['admin', 'finance', 'teacher'])}
+            {R('lessons', <Lessons />, ['admin', 'teacher'])}
+            {R('question-papers', <QuestionPapers />, ['admin', 'teacher'])}
+            {R('care', <Care />, ['admin', 'teacher', 'parent', 'student'])}
+            {R('uniforms', <Uniforms />, ['admin', 'teacher', 'finance', 'parent', 'student'])}
+            {R('activities', <Activities />, ['admin', 'teacher', 'finance', 'parent', 'student'])}
+            {R('staff-attendance', <StaffAttendance />, ['admin', 'finance'])}
+            {R('faculty-live', <FacultyLive />, ['admin'])}
+            {R('my-attendance', <MyAttendance />, STAFF_ROLES)}
+            {R('hr-letters', <HRLetters />, ['admin'])}
             {R('id-templates', <System tab="templates" />, ['admin'])}
             {R('jobs', <System tab="jobs" />, ['admin'])}
             {R('audit', <System tab="audit" />, ['admin'])}
             {R('settings', <System tab="settings" />, ['admin'])}
+            {R('backups', <System tab="backups" />, ['admin'])}
+            {R('outbox', <System tab="outbox" />, ['admin'])}
+            {R('platform-charges', <System tab="charges" />, ['admin'])}
             {R('notifications', <Notifications />)}
             {R('profile', <Profile />)}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
-    </ChildProvider>
+    </FeaturesProvider></ChildProvider>
   );
 }

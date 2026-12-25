@@ -14,7 +14,7 @@ export function notify(userIds, { title, body = null, kind = 'info', link = null
       if (sms) {
         const u = get('SELECT mobile, email FROM users WHERE id = ?', id);
         if (u?.mobile) run("INSERT INTO outbox(channel, to_addr, subject, body) VALUES ('sms', ?, ?, ?)", u.mobile, title, body ? `${title}: ${body}` : title);
-        if (u?.email) run("INSERT INTO outbox(channel, to_addr, subject, body) VALUES ('email', ?, ?, ?)", u.email, title, body || title);
+        if (u?.email && !u.email.endsWith('.local')) run("INSERT INTO outbox(channel, to_addr, subject, body) VALUES ('email', ?, ?, ?)", u.email, title, body || title);
       }
     }
   });

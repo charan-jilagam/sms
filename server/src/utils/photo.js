@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
-import { config } from '../config.js';
+import { uploadRoot } from './paths.js';
 import { bad } from './http.js';
 
 /**
@@ -20,7 +20,7 @@ export const detectImage = (buf) => SIGNATURES.find((s) => s.test(buf)) || null;
 /** Absolute path for a stored relative path, or null when it would escape the upload folder. */
 export function photoAbs(rel) {
   if (!rel) return null;
-  const root = path.resolve(config.uploadDir);
+  const root = path.resolve(uploadRoot());
   const abs = path.resolve(root, rel);
   return abs.startsWith(root + path.sep) ? abs : null;
 }

@@ -1,3 +1,5 @@
+import { runInTenant } from '../db/index.js';
+
 export class HttpError extends Error {
   constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
 }
@@ -9,7 +11,10 @@ export const conflict = (m = 'Conflict') => new HttpError(409, m);
 
 /** Wrap async/sync handlers so thrown errors reach the error middleware. */
 export const ah = (fn) => (req, res, next) => {
-  try { Promise.resolve(fn(req, res, next)).catch(next); } catch (e) { next(e); }
+  // Body parsers (multer) call back outside the request's async context, which would silently point the database helpers at the
+  // default school. Every handler therefore re-enters the school that authenticate() resolved.
+  const go = () => { try { Promise.resolve(fn(req, res, next)).catch(next); } catch (e) { next(e); } };
+  return req.tenant ? runInTenant(req.tenant, go) : go();
 };
 
 // ---- tiny validators ---------------------------------------------------

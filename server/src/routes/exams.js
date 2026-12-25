@@ -10,6 +10,7 @@ import { audit } from '../utils/audit.js';
 import { notifyFamily } from '../utils/notify.js';
 import { studentAccess, ownClassOrAdmin, childIds, teacherClasses } from '../utils/access.js';
 import { gradeOf, PASS_PERCENT } from '../utils/grade.js';
+import { uploadRoot, uploadRootOf } from '../utils/paths.js';
 import { config } from '../config.js';
 
 const r = Router();
@@ -115,11 +116,11 @@ r.get('/results/student/:id', ah((req, res) => {
 }));
 
 // -------------------------------------------------------------- question papers
-fs.mkdirSync(config.uploadDir, { recursive: true });
 const ALLOWED = new Set(['.pdf', '.doc', '.docx', '.png', '.jpg', '.jpeg', '.ppt', '.pptx', '.txt']);
 const upload = multer({
   storage: multer.diskStorage({
-    destination: (_q, _f, cb) => cb(null, config.uploadDir),
+    // multer fires this outside the request's async context, so the school is taken from the request itself
+    destination: (q, _f, cb) => { const d = uploadRootOf(q.tenant); fs.mkdirSync(d, { recursive: true }); cb(null, d); },
     filename: (_q, f, cb) => cb(null, `${crypto.randomBytes(12).toString('hex')}${path.extname(f.originalname).toLowerCase()}`),
   }),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -168,7 +169,7 @@ r.post('/papers/:id/release', requireRole('admin', 'teacher'), ah((req, res) => 
 r.delete('/papers/:id', requireRole('admin', 'teacher'), ah((req, res) => {
   const p = get('SELECT * FROM papers WHERE id = ?', req.params.id); if (!p) throw notFound();
   if (req.user.role !== 'admin' && p.uploaded_by !== req.user.id) throw forbidden();
-  run('DELETE FROM papers WHERE id = ?', p.id); fs.rm(path.join(config.uploadDir, p.file_path), { force: true }, () => {});
+  run('DELETE FROM papers WHERE id = ?', p.id); fs.rm(path.join(uploadRoot(), p.file_path), { force: true }, () => {});
   audit(req, 'delete_paper', 'paper', p.id); res.json({ ok: true });
 }));
 
@@ -180,7 +181,7 @@ r.get('/papers/:id/download', ah((req, res) => {
     const ok = get(`SELECT 1 x FROM papers p WHERE p.id = ? AND ${released} AND p.class_id IN (SELECT class_id FROM students WHERE id IN (${kids.map(() => '?').join(',') || 'NULL'}))`, p.id, ...kids);
     if (!ok) throw forbidden('This paper has not been released yet');
   } else if (req.user.role !== 'admin') throw forbidden();
-  const full = path.join(config.uploadDir, path.basename(p.file_path));
+  const full = path.join(uploadRoot(), path.basename(p.file_path));
   if (!fs.existsSync(full)) throw notFound('File is missing on the server');
   res.download(full, p.file_name);
 }));

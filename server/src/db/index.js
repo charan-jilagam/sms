@@ -1,29 +1,55 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import Database from 'better-sqlite3';
 import { config } from '../config.js';
 
-if (config.dbPath !== ':memory:') fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+/**
+ * VIDYORA runs many schools from one process. Each school ("tenant") owns a separate SQLite database, so one school's
+ * rows can never leak into another's. The tenant for the current request is carried in AsyncLocalStorage, which means
+ * every existing helper below (get / all / run / tx / db) keeps working unchanged: it simply talks to "this school's" DB.
+ * With no tenant in scope (scripts, tests, legacy tokens) the default school is used.
+ */
+const als = new AsyncLocalStorage();
 
-export const db = new Database(config.dbPath);
+export function openDatabase(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const d = new Database(file);
+  d.pragma('journal_mode = WAL');      // readers never block the writer
+  d.pragma('synchronous = NORMAL');    // safe with WAL, much faster
+  d.pragma('foreign_keys = ON');       // enforce relations
+  d.pragma('busy_timeout = 5000');     // wait instead of failing on a locked DB
+  d.pragma('temp_store = MEMORY');
+  return d;
+}
 
-// --- SQLite tuning -----------------------------------------------------------
-db.pragma('journal_mode = WAL');      // readers never block the writer
-db.pragma('synchronous = NORMAL');    // safe with WAL, much faster
-db.pragma('foreign_keys = ON');       // enforce relations
-db.pragma('busy_timeout = 5000');     // wait instead of failing on a locked DB
-db.pragma('temp_store = MEMORY');
+export function makeTenant({ id = null, code, name = code, file }) {
+  return { id, code, name, file, db: openDatabase(file), cache: new Map() };
+}
+
+let defaultTenant = null;
+export function getDefaultTenant() {
+  if (!defaultTenant) defaultTenant = makeTenant({ id: 1, code: config.defaultSchoolCode, name: 'Default school', file: config.dbPath });
+  return defaultTenant;
+}
+export const currentTenant = () => als.getStore() || getDefaultTenant();
+export const runInTenant = (tenant, fn) => als.run(tenant, fn);
+
+/** `db` always points at the current school's database (a thin proxy, so `db.transaction(...)` etc. just work). */
+export const db = new Proxy({}, {
+  get(_t, prop) { const d = currentTenant().db; const v = d[prop]; return typeof v === 'function' ? v.bind(d) : v; },
+});
 
 /** Run fn inside a transaction (BEGIN IMMEDIATE avoids upgrade deadlocks on writes). */
 export function tx(fn) {
-  return db.transaction(fn).immediate();
+  return currentTenant().db.transaction(fn).immediate();
 }
 
-/** Prepared-statement cache so hot queries are compiled once. */
-const cache = new Map();
+/** Prepared-statement cache (one per school) so hot queries are compiled once. */
 export function q(sql) {
-  let st = cache.get(sql);
-  if (!st) { st = db.prepare(sql); cache.set(sql, st); }
+  const t = currentTenant();
+  let st = t.cache.get(sql);
+  if (!st) { st = t.db.prepare(sql); t.cache.set(sql, st); }
   return st;
 }
 export const all = (sql, ...p) => q(sql).all(...p);
@@ -45,3 +71,4 @@ export function getSetting(key, fallback = null) {
 export function setSetting(key, value) {
   run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, String(value));
 }
+export function delSetting(key) { run('DELETE FROM settings WHERE key = ?', key); }

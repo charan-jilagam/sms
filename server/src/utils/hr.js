@@ -10,9 +10,9 @@ export function ensureEmployee(user) {
   if (ex) return ex;
   const code = nextSeq('employee', 'EMP', 4);
   const info = run(
-    `INSERT INTO employees(user_id, emp_code, name, mobile, type, designation, join_date)
-     VALUES (?,?,?,?,?,?, date('now'))`,
-    user.id, code, user.name, user.mobile, type, user.role === 'teacher' ? 'Teacher' : user.role === 'driver' ? 'Bus Driver' : null,
+    `INSERT INTO employees(user_id, emp_code, biometric_code, name, mobile, type, designation, join_date, branch_id, shift_id)
+     VALUES (?,?,?,?,?,?,?, date('now'), ?, (SELECT id FROM staff_shifts WHERE is_default = 1 LIMIT 1))`,
+    user.id, code, code, user.name, user.mobile, type, user.role === 'teacher' ? 'Teacher' : user.role === 'driver' ? 'Bus Driver' : null, user.branch_id ?? null,
   );
   return get('SELECT * FROM employees WHERE id = ?', info.lastInsertRowid);
 }

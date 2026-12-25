@@ -1,18 +1,37 @@
 import cron from 'node-cron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, get, all, run, getSetting } from '../db/index.js';
+import { db, get, all, run, getSetting, runInTenant, currentTenant } from '../db/index.js';
+import { allTenants } from '../db/tenants.js';
+import { backupRoot } from '../utils/paths.js';
 import { config } from '../config.js';
 import { today, addDays, money } from '../utils/http.js';
 import { notify, notifyFamily, notifyAdmins, classTeacherOf } from '../utils/notify.js';
 import { recalcInvoice } from '../utils/billing.js';
 import { generatePayroll } from '../routes/hr.js';
+import { finalizeDay } from '../utils/attendance.js';
+import { generateActivityDues } from '../routes/activities.js';
+import { localParts } from '../utils/tz.js';
 
 /**
  * Every background job: id -> { schedule (cron), title, description, fn }
  * Jobs are idempotent (safe to run twice) and every run is recorded in cron_runs.
  */
 export const JOBS = {
+  'activity-dues': {
+    schedule: '15 6 1 * *', title: 'Activity fees for the month',
+    description: 'On the 1st of each month creates the activity (Skating, Cricket ...) dues of every active member; school students get a fee invoice, outsiders a due.',
+    fn() { const m = today().slice(0, 7); const o = generateActivityDues(m); return `${m}: ${o.dues} due(s), ${o.invoices} invoice(s)`; },
+  },
+  'staff-attendance-close': {
+    schedule: '30 22 * * *', title: 'Close staff attendance',
+    description: 'Closes the day from biometric punches: missed check-outs are assumed at shift end, staff with no punches become Absent (or Leave). Re-checks the last two days.',
+    fn() {
+      const now = localParts().date; let n = 0;
+      for (const d of [addDays(now, -2), addDays(now, -1), now]) n += finalizeDay(d).updated;
+      return `${n} staff-day(s) updated`;
+    },
+  },
   'fee-reminders': {
     schedule: '0 8 * * *', title: 'Fee due-date reminders',
     description: 'Notifies parents N days before the due date, on the due date, and weekly while overdue (once per invoice per day).',
@@ -80,12 +99,13 @@ export const JOBS = {
     schedule: '30 2 * * *', title: 'Database backup',
     description: 'Takes a consistent online SQLite backup and keeps the latest 7.',
     async fn() {
-      if (config.dbPath === ':memory:') return 'in-memory database - skipped';
-      fs.mkdirSync(config.backupDir, { recursive: true });
+      if (currentTenant().file === ':memory:') return 'in-memory database - skipped';
+      const dir = backupRoot();
+      fs.mkdirSync(dir, { recursive: true });
       const name = `school-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}.db`;
-      await db.backup(path.join(config.backupDir, name));
-      const files = fs.readdirSync(config.backupDir).filter((f) => f.endsWith('.db')).sort();
-      for (const f of files.slice(0, Math.max(0, files.length - 7))) fs.rmSync(path.join(config.backupDir, f), { force: true });
+      await db.backup(path.join(dir, name));
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.db')).sort();
+      for (const f of files.slice(0, Math.max(0, files.length - 7))) fs.rmSync(path.join(dir, f), { force: true });
       return `saved ${name}`;
     },
   },
@@ -142,9 +162,10 @@ export function jobStatus() {
 export function startCron() {
   if (!config.enableCron) { console.log('[cron] scheduler off (set ENABLE_CRON=1 to enable). Jobs can still be run manually.'); return []; }
   const tz = process.env.TZ || undefined;
-  const tasks = Object.entries(JOBS).map(([name, j]) => cron.schedule(j.schedule, () => { runJob(name); }, { timezone: tz }));
+  // every job runs once per school, each inside that school's own database
+  const tasks = Object.entries(JOBS).map(([name, j]) => cron.schedule(j.schedule, () => { for (const t of allTenants()) runInTenant(t, () => runJob(name)); }, { timezone: tz }));
   // anything left "running" by a crash is closed out
-  run("UPDATE cron_runs SET status='error', finished_at=datetime('now'), message='interrupted by restart' WHERE status='running'");
+  for (const t of allTenants()) runInTenant(t, () => run("UPDATE cron_runs SET status='error', finished_at=datetime('now'), message='interrupted by restart' WHERE status='running'"));
   console.log(`[cron] ${tasks.length} jobs scheduled`);
   return tasks;
 }

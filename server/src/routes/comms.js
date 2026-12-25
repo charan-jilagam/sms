@@ -5,6 +5,12 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../utils/audit.js';
 import { notify, notifyAdmins, parentIdsOf, classTeacherOf } from '../utils/notify.js';
 import { childIds, teacherClasses, studentAccess, ownClassOrAdmin } from '../utils/access.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import multer from 'multer';
+import { uploadRoot } from '../utils/paths.js';
+import { detectImage } from '../utils/photo.js';
 
 const r = Router();
 r.use(authenticate);
@@ -21,7 +27,7 @@ function myClassIds(user) {
 const AUD = { admin: ['all', 'staff', 'parents', 'students', 'drivers', 'class'], teacher: ['all', 'staff', 'class'], finance: ['all', 'staff'], parent: ['all', 'parents'], student: ['all', 'students'], driver: ['all', 'drivers', 'staff'] };
 
 // ================================================================== NOTICES / EVENTS / HOLIDAYS
-const ANN = `SELECT a.*, u.name AS author, c.name || '-' || c.section AS class_label FROM announcements a LEFT JOIN users u ON u.id = a.created_by LEFT JOIN classes c ON c.id = a.class_id`;
+const ANN = `SELECT a.id, a.kind, a.title, a.body, a.start_date, a.end_date, a.audience, a.class_id, a.pinned, a.created_by, a.created_at, (a.poster_path IS NOT NULL) AS has_poster, u.name AS author, c.name || '-' || c.section AS class_label FROM announcements a LEFT JOIN users u ON u.id = a.created_by LEFT JOIN classes c ON c.id = a.class_id`;
 
 r.get('/announcements', ah((req, res) => {
   const where = []; const p = [];
@@ -76,10 +82,44 @@ r.post('/announcements', requireRole('admin', 'teacher'), ah((req, res) => {
   audit(req, 'post_announcement', 'announcement', id, { kind, audience }); res.status(201).json({ id, notified: new Set(ids.filter(Boolean)).size });
 }));
 
+// ------------------------------------------------------------------ posters (holiday / function posters uploaded by the school, seen by parents)
+const posterUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024, files: 1 } });
+const posterAbs = (rel) => { if (!rel) return null; const root = path.resolve(uploadRoot()); const a = path.resolve(root, rel); return a.startsWith(root + path.sep) ? a : null; };
+const removePoster = (rel) => { const a = posterAbs(rel); if (a) fs.rmSync(a, { force: true }); };
+function canSee(user, a) {
+  if (user.role === 'admin') return true;
+  if (AUD[user.role].filter((x) => x !== 'class').includes(a.audience)) return true;
+  return a.audience === 'class' && myClassIds(user).includes(a.class_id);
+}
+r.post('/announcements/:id/poster', requireRole('admin', 'teacher'), (req, res, next) => posterUpload.single('poster')(req, res, (e) => (e ? next(bad(e.code === 'LIMIT_FILE_SIZE' ? 'Poster must be 6 MB or smaller' : 'Could not read the poster upload')) : next())), ah((req, res) => {
+  const a = get('SELECT * FROM announcements WHERE id = ?', req.params.id); if (!a) throw notFound();
+  if (req.user.role !== 'admin' && a.created_by !== req.user.id) throw forbidden();
+  if (!req.file) throw bad('Choose a poster image'); const kind = detectImage(req.file.buffer); if (!kind) throw bad('Poster must be a JPEG, PNG or WEBP image');
+  const rel = `posters/ann-${a.id}-${crypto.randomBytes(5).toString('hex')}.${kind.ext}`; const abs = posterAbs(rel); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, req.file.buffer);
+  run('UPDATE announcements SET poster_path = ? WHERE id = ?', rel, a.id); removePoster(a.poster_path);
+  audit(req, 'upload_poster', 'announcement', a.id); res.json({ ok: true, has_poster: true });
+}));
+r.get('/announcements/:id/poster', ah((req, res) => {
+  const a = get('SELECT * FROM announcements WHERE id = ?', req.params.id); if (!a || !a.poster_path) throw notFound('No poster');
+  if (!canSee(req.user, a)) throw forbidden();
+  const abs = posterAbs(a.poster_path); if (!abs || !fs.existsSync(abs)) throw notFound('No poster');
+  const buf = fs.readFileSync(abs); const kind = detectImage(buf); if (!kind) throw notFound('No poster');
+  res.set('Cache-Control', 'private, max-age=300'); res.type(kind.mime).send(buf);
+}));
+r.delete('/announcements/:id/poster', requireRole('admin', 'teacher'), ah((req, res) => {
+  const a = get('SELECT * FROM announcements WHERE id = ?', req.params.id); if (!a) throw notFound();
+  if (req.user.role !== 'admin' && a.created_by !== req.user.id) throw forbidden();
+  run('UPDATE announcements SET poster_path = NULL WHERE id = ?', a.id); removePoster(a.poster_path); res.json({ ok: true });
+}));
+// the poster board: current and upcoming events / holidays that have a poster, for everybody who may see them
+r.get('/posters', ah((req, res) => {
+  res.json({ rows: all(`${ANN} WHERE a.poster_path IS NOT NULL AND COALESCE(a.end_date, a.start_date) >= date('now', '-30 day') ORDER BY a.start_date DESC LIMIT 100`).filter((a) => canSee(req.user, a)) });
+}));
+
 r.delete('/announcements/:id', requireRole('admin', 'teacher'), ah((req, res) => {
   const a = get('SELECT * FROM announcements WHERE id = ?', req.params.id); if (!a) throw notFound();
   if (req.user.role !== 'admin' && a.created_by !== req.user.id) throw forbidden();
-  run('DELETE FROM announcements WHERE id = ?', a.id); audit(req, 'delete_announcement', 'announcement', a.id); res.json({ ok: true });
+  run('DELETE FROM announcements WHERE id = ?', a.id); removePoster(a.poster_path); audit(req, 'delete_announcement', 'announcement', a.id); res.json({ ok: true });
 }));
 
 // ================================================================== BROADCAST (Admin/CT -> families, transport alerts)
