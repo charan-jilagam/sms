@@ -19,8 +19,9 @@ export function migrate({ quiet = false, database = null } = {}) {
     // A file that starts with "-- @no-fk" rebuilds tables, which SQLite only allows safely with foreign keys switched off.
     const noFk = /^--\s*@no-fk/m.test(sql.slice(0, 200));
     if (noFk) d.pragma('foreign_keys = OFF');
-    d.exec('BEGIN');
+    d.exec('BEGIN IMMEDIATE');           // takes the write lock first, so two worker processes starting together cannot both apply the same file
     try {
+      if (d.prepare('SELECT 1 FROM schema_migrations WHERE name = ?').get(f)) { d.exec('ROLLBACK'); continue; }   // another process got there first
       d.exec(sql);
       if (noFk && d.pragma('foreign_key_check').length) throw new Error('foreign key check failed after the table rebuild');
       d.prepare('INSERT INTO schema_migrations(name) VALUES (?)').run(f);

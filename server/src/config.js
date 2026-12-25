@@ -41,5 +41,11 @@ export const config = {
   frs: { url: (env.FRS_URL || '').trim().replace(/\/+$/, ''), apiKey: env.FRS_API_KEY || '' },
   publicSchoolList: env.PUBLIC_SCHOOL_LIST !== '0',  // show the school picker on the login page
   timezone: env.SCHOOL_TZ || env.TZ || 'Asia/Kolkata',
+  // ---- scale / deployment ---------------------------------------------------------------------------------
+  siteUrl: (env.SITE_URL || '').trim().replace(/\/+$/, ''),         // public address of the website, e.g. https://www.vidyora.app (used for canonical links, sitemap, social cards)
+  contactTo: env.CONTACT_TO_EMAIL || env.PLATFORM_ADMIN_EMAIL || '',  // where "Contact us" enquiries are e-mailed
+  workers: Math.max(0, Number(env.WEB_CONCURRENCY || 0)),             // >1 starts that many server processes (cluster mode); 0/1 = a single process
+  trustProxy: env.TRUST_PROXY ?? '1',                                 // number of proxies in front of the app (nginx / load balancer)
+  slowSqlMs: Number(env.SLOW_SQL_MS ?? 250),       // log SQL statements slower than this many ms (0 = off)
   clientDist: path.resolve(root, '..', 'client', 'dist'),
 };

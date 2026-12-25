@@ -14,11 +14,15 @@
     "migrate": "node src/db/migrate.js",
     "seed": "node src/db/seed.js",
     "reset": "node src/db/seed.js --reset",
-    "test": "node --test tests/smoke.test.js tests/features.test.js tests/vidyora.test.js tests/vidyora2.test.js tests/vidyora3.test.js tests/vidyora4.test.js"
+    "test": "node --test tests/smoke.test.js tests/features.test.js tests/vidyora.test.js tests/vidyora2.test.js tests/vidyora3.test.js tests/vidyora4.test.js tests/scale.test.js",
+    "start:cluster": "node src/cluster.js",
+    "loadseed": "node scripts/load-seed.js",
+    "loadtest": "node scripts/loadtest.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^12.0.0",
+    "compression": "^1.8.1",
     "cors": "^2.8.5",
     "express": "^4.21.0",
     "helmet": "^8.0.0",

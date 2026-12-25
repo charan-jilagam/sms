@@ -10,7 +10,7 @@ import { CATALOG, KEYS, clearFeatureCache, enabledKeys } from '../utils/features
 import { saveBroadcastMedia, broadcastFile, activeSql, MEDIA_LIMITS } from '../utils/broadcast.js';
 import { authenticatePlatform, signToken } from '../middleware/auth.js';
 import { get, run, getSetting, setSetting } from '../db/index.js';
-import { createSchool, listSchoolRows, platform, tenantFor, withSchool, renameSchoolInRegistry } from '../db/tenants.js';
+import { createSchool, listSchoolRows, platform, tenantFor, withSchool, renameSchoolInRegistry, forgetSchoolRow } from '../db/tenants.js';
 import { branding } from '../utils/brand.js';
 
 /** Group console: create schools, suspend them, and step into one of them as its administrator. */
@@ -54,7 +54,7 @@ r.put('/schools/:code', ah((req, res) => {
   if (req.body.status !== undefined) {
     const status = oneOf(req.body.status, ['active', 'suspended'], 'status');
     if (status === 'suspended' && platform().prepare("SELECT COUNT(*) n FROM schools WHERE status = 'active' AND id <> ?").get(row.id).n === 0) throw conflict('At least one school must stay active');
-    platform().prepare('UPDATE schools SET status = ? WHERE id = ?').run(status, row.id);
+    platform().prepare('UPDATE schools SET status = ? WHERE id = ?').run(status, row.id); forgetSchoolRow();
   }
   if (req.body.name !== undefined) {
     const name = str(req.body.name, 'School name', { max: 120 });
@@ -193,6 +193,19 @@ r.post('/broadcasts/:id/withdraw', ah((req, res) => { const n = platform().prepa
 r.get('/broadcasts/:id/media', ah((req, res) => {
   const x = platform().prepare('SELECT * FROM broadcasts WHERE id = ?').get(req.params.id); const f = x && broadcastFile(x); if (!f) throw notFound('No media');
   res.setHeader('Content-Type', x.media_mime); res.setHeader('X-Content-Type-Options', 'nosniff'); fs.createReadStream(f).pipe(res);
+}));
+
+// ------------------------------------------------------------- website enquiries (the public "Contact us" form)
+r.get('/enquiries', ah((req, res) => {
+  const status = req.query.status ? oneOf(req.query.status, ['new', 'contacted', 'closed', 'spam'], 'status') : null;
+  const rows = platform().prepare(`SELECT id, name, email, phone, organisation, role, students, topic, message, status, emailed, created_at FROM contact_messages ${status ? 'WHERE status = ?' : "WHERE status <> 'spam'"} ORDER BY id DESC LIMIT 300`).all(...(status ? [status] : []));
+  res.json({ rows, new_count: platform().prepare("SELECT COUNT(*) n FROM contact_messages WHERE status = 'new'").get().n });
+}));
+r.post('/enquiries/:id', ah((req, res) => {
+  const status = oneOf(req.body.status, ['new', 'contacted', 'closed', 'spam'], 'status');
+  const info = platform().prepare('UPDATE contact_messages SET status = ? WHERE id = ?').run(status, Number(req.params.id));
+  if (!info.changes) throw notFound('Enquiry not found');
+  res.json({ ok: true });
 }));
 
 export default r;

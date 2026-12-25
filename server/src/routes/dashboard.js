@@ -6,13 +6,14 @@ import { teacherClasses, childIds, driverVehicle } from '../utils/access.js';
 import { employeeOfUser } from '../utils/hr.js';
 import { branchSql } from '../utils/branch.js';
 import { localParts } from '../utils/tz.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
 const sum = (sql, ...p) => money(get(sql, ...p).t || 0);
 const upcoming = (where = '', ...p) => all(`SELECT id, kind, title, start_date, end_date FROM announcements WHERE kind IN ('event','holiday') AND COALESCE(end_date, start_date) >= date('now') ${where} ORDER BY start_date LIMIT 5`, ...p);
 
-r.get('/', ah((req, res) => {
+r.get('/', cached({ ttl: 20 }), ah((req, res) => {
   const { role, id } = req.user; const t = today(); const month = t.slice(0, 7);
   const unread = get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', id).n;
   const base = { role, unread };

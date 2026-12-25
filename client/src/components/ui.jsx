@@ -113,19 +113,31 @@ export function useConfirm() {
 }
 
 /* ---------- table ---------- */
-export function Table({ columns, rows, onRowClick, empty = 'No records found', loading, rowKey = 'id' }) {
+/**
+ * Data table. Long lists are shown 100 rows at a time ("Show more") so a school with thousands of students never freezes the browser;
+ * pass pageSize={0} to always render every row.
+ */
+export function Table({ columns, rows, onRowClick, empty = 'No records found', loading, rowKey = 'id', pageSize = 100 }) {
+  const [shown, setShown] = useState(pageSize || Infinity);
+  useEffect(() => { setShown(pageSize || Infinity); }, [rows?.length, pageSize]);
   if (loading) return <Loading />;
   if (!rows?.length) return <Empty title={empty} />;
+  const visible = rows.length > shown ? rows.slice(0, shown) : rows;
   return (
     <div className="table-wrap">
       <table className="table">
         <thead><tr>{columns.map((c, ci) => <th key={c.key || c.title || `c${ci}`} className={c.align === 'right' ? 'right' : ''}>{c.title}</th>)}</tr></thead>
-        <tbody>{rows.map((r, i) => (
+        <tbody>{visible.map((r, i) => (
           <tr key={r[rowKey] ?? i} className={onRowClick ? 'clickable' : ''} onClick={() => onRowClick?.(r)}>
             {columns.map((c, ci) => <td key={c.key || c.title || `c${ci}`} className={`${c.align === 'right' ? 'right mono' : ''} ${c.nowrap ? 'nowrap' : ''}`}>{c.render ? c.render(r) : r[c.key]}</td>)}
           </tr>))}
         </tbody>
       </table>
+      {rows.length > visible.length && <div className="table-more">
+        <span className="muted small">Showing {visible.length} of {rows.length}</span>
+        <button type="button" className="btn btn-sm" onClick={() => setShown((n) => n + 100)}>Show 100 more</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShown(Infinity)}>Show all</button>
+      </div>}
     </div>
   );
 }

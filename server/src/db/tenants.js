@@ -69,6 +69,24 @@ export function platform() {
       school_code TEXT NOT NULL,
       PRIMARY KEY (broadcast_id, school_code)
     );`);
+  platformDb.exec(`
+    CREATE TABLE IF NOT EXISTS contact_messages (          -- "Contact us" / "Book a demo" enquiries from the public website
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT,
+      organisation TEXT,
+      role TEXT,
+      students TEXT,
+      topic TEXT NOT NULL DEFAULT 'demo',
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','closed','spam')),
+      ip TEXT,
+      user_agent TEXT,
+      emailed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS ix_contact_status ON contact_messages(status, id DESC);`);
   if (!platformDb.prepare('SELECT 1 FROM schools WHERE code = ?').get(config.defaultSchoolCode)) {
     platformDb.prepare('INSERT INTO schools(code, name, db_file) VALUES (?, ?, NULL)').run(config.defaultSchoolCode, 'My School');
   }
@@ -89,12 +107,40 @@ export function ensurePlatformAdmin({ email, password, name = 'Group Owner' }) {
 // ------------------------------------------------------------------ opening schools
 const open = new Map();   // code -> tenant
 
-function schoolRow(code) { return platform().prepare('SELECT * FROM schools WHERE code = ?').get(String(code || '').toLowerCase()); }
+// The registry row is read on every request, so the statement is prepared once and the answer is reused for 2 seconds
+// (a suspended school is locked out within 2 s, even when several worker processes are running).
+let rowStmt = null; const rowCache = new Map();
+function schoolRow(code) {
+  const c = String(code || '').toLowerCase(); const now = Date.now(); const hit = rowCache.get(c);
+  if (hit && now - hit.at < 2000) return hit.row;
+  rowStmt ||= platform().prepare('SELECT * FROM schools WHERE code = ?');
+  const row = rowStmt.get(c);
+  if (rowCache.size > 500) rowCache.clear();
+  rowCache.set(c, { row, at: now });
+  return row;
+}
+const changeListeners = new Set();
+/** Run fn whenever the list of schools (or one school's status) changes in this process. */
+export const onSchoolsChanged = (fn) => { changeListeners.add(fn); };
+export const forgetSchoolRow = (code) => { for (const fn of changeListeners) fn(); return code ? rowCache.delete(String(code).toLowerCase()) : rowCache.clear(); };
 
 /** The tenant for a school code, or null when the school does not exist / is suspended. Databases are migrated on first open. */
+// A process keeps one open SQLite connection per school it has served. With thousands of schools that would exhaust file handles
+// and memory, so connections idle for over a minute are closed once more than MAX_OPEN_SCHOOLS (default 150) are open.
+const MAX_OPEN = Number(process.env.MAX_OPEN_SCHOOLS || 150);
+function evictIdle() {
+  if (open.size < MAX_OPEN) return;
+  const cutoff = Date.now() - 60_000;
+  for (const [code, t] of [...open].sort((a, b) => (a[1].lastUsed || 0) - (b[1].lastUsed || 0))) {
+    if (open.size < MAX_OPEN * 0.8) break;
+    if (code === config.defaultSchoolCode || (t.lastUsed || 0) > cutoff) continue;
+    try { t.db.close(); } catch { /* already closed */ }
+    open.delete(code);
+  }
+}
 export function tenantFor(code, { allowSuspended = false } = {}) {
   const c = String(code || '').toLowerCase();
-  if (open.has(c)) { const row = schoolRow(c); return row && (allowSuspended || row.status === 'active') ? open.get(c) : null; }
+  if (open.has(c)) { const row = schoolRow(c); if (!(row && (allowSuspended || row.status === 'active'))) return null; const t = open.get(c); t.lastUsed = Date.now(); return t; }
   const row = schoolRow(c);
   if (!row || (row.status !== 'active' && !allowSuspended)) return null;
   const isDefault = c === config.defaultSchoolCode;
@@ -102,6 +148,8 @@ export function tenantFor(code, { allowSuspended = false } = {}) {
     : makeTenant({ id: row.id, code: c, name: row.name, file: config.dbPath === ':memory:' ? ':memory:' : path.join(config.schoolsDir, row.db_file || `${c}.db`) });
   t.id = row.id; t.name = row.name;
   migrate({ quiet: true, database: t.db });
+  evictIdle();
+  t.lastUsed = Date.now();
   open.set(c, t);
   return t;
 }
@@ -120,7 +168,7 @@ export function withSchool(code, fn, opts) {
 }
 
 export function renameSchoolInRegistry(code, name) {
-  platform().prepare('UPDATE schools SET name = ? WHERE code = ?').run(name, String(code).toLowerCase());
+  platform().prepare('UPDATE schools SET name = ? WHERE code = ?').run(name, String(code).toLowerCase()); forgetSchoolRow();
   const t = open.get(String(code).toLowerCase()); if (t) t.name = name;
 }
 
@@ -134,13 +182,13 @@ export async function createSchool({ code, name, adminName, adminEmail, adminPas
   if (!CODE_RE.test(c)) throw Object.assign(new Error('School code must be 2-30 letters, digits or dashes (e.g. "bsem")'), { status: 400 });
   if (schoolRow(c)) throw Object.assign(new Error('A school with this code already exists'), { status: 409 });
   const file = `${c}.db`;
-  const id = platform().prepare('INSERT INTO schools(code, name, db_file) VALUES (?,?,?)').run(c, name, file).lastInsertRowid;
+  const id = platform().prepare('INSERT INTO schools(code, name, db_file) VALUES (?,?,?)').run(c, name, file).lastInsertRowid; forgetSchoolRow();
   try {
     const t = tenantFor(c);
     runInTenant(t, () => bootstrapSchool({ schoolName: name, adminName, adminEmail, adminPassword, address, phone }));
     return { id, code: c, name };
   } catch (e) {
-    platform().prepare('DELETE FROM schools WHERE id = ?').run(id);
+    platform().prepare('DELETE FROM schools WHERE id = ?').run(id); forgetSchoolRow();
     const t = open.get(c); if (t) { try { t.db.close(); } catch { /* ignore */ } open.delete(c); }
     if (config.dbPath !== ':memory:') for (const ext of ['', '-wal', '-shm']) fs.rmSync(path.join(config.schoolsDir, file) + ext, { force: true });
     throw e;

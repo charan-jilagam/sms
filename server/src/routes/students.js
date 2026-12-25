@@ -13,6 +13,7 @@ import { photoAbs, savePhoto, removePhoto, photoDataUrl, photoField, detectImage
 import { assertAdmissionOpen } from './admissions.js';
 import { branchSql, pickBranch, branchOf } from '../utils/branch.js';
 import { branding } from '../utils/brand.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
@@ -27,7 +28,7 @@ function ftsQuery(q) {
   return toks.length ? toks.map((t) => `"${t}"*`).join(' ') : null;
 }
 
-r.get('/', ah((req, res) => {
+r.get('/', cached({ ttl: 20 }), ah((req, res) => {
   const { limit, offset } = paginate(req, { max: 500 });
   const vis = visibleStudents(req.user);
   const bs = branchSql(req, 's.branch_id');
@@ -115,7 +116,7 @@ r.post('/', requireRole('admin'), ah((req, res) => {
   res.status(201).json(out);
 }));
 
-r.get('/:id', ah((req, res) => {
+r.get('/:id', cached({ ttl: 20 }), ah((req, res) => {
   const { student, level } = studentAccess(req.user, req.params.id);
   const row = get(`${BASE} WHERE s.id = ?`, student.id);
   const parents = level === 'family' && req.user.role === 'student' ? [] : all(`SELECT u.id, u.name, u.mobile, u.email, ps.relation FROM parent_students ps

@@ -71,3 +71,4 @@ old/
 
 # Storage link file
 public/storage
+dist-ssr

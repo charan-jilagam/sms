@@ -43,7 +43,7 @@ r.get('/deposits', ah((_req, res) => {
       (SELECT COUNT(*) FROM payments p WHERE p.deposit_id = d.id) AS payments FROM deposits d
       LEFT JOIN users u ON u.id = d.created_by LEFT JOIN users v ON v.id = d.verified_by ORDER BY d.id DESC LIMIT 200`),
     undeposited: all(`SELECT p.id, p.receipt_no, p.amount, p.paid_at, s.name AS student_name FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE p.status='success' AND p.method='cash' AND p.deposit_id IS NULL ORDER BY p.id`),
+      WHERE p.status='success' AND p.method='cash' AND p.deposit_id IS NULL ORDER BY p.id LIMIT 1000`),   // the oldest 1,000: bank these first, the rest follow
   });
 }));
 

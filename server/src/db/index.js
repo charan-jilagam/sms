@@ -52,9 +52,20 @@ export function q(sql) {
   if (!st) { st = t.db.prepare(sql); t.cache.set(sql, st); }
   return st;
 }
-export const all = (sql, ...p) => q(sql).all(...p);
-export const get = (sql, ...p) => q(sql).get(...p);
-export const run = (sql, ...p) => q(sql).run(...p);
+// Slow-query log: any statement slower than SLOW_SQL_MS (default 250, 0 = off) is printed once with its text, so hot spots show up in production logs.
+const SLOW = config.slowSqlMs;
+const timed = (method) => (sql, ...p) => {
+  const st = q(sql);
+  if (!SLOW) return st[method](...p);
+  const t0 = performance.now();
+  try { return st[method](...p); } finally {
+    const ms = performance.now() - t0;
+    if (ms >= SLOW) console.warn(`[slow-sql] ${ms.toFixed(0)}ms ${sql.replace(/\s+/g, ' ').slice(0, 300)}`);
+  }
+};
+export const all = timed('all');
+export const get = timed('get');
+export const run = timed('run');
 
 /** Gap-free named sequence, must be called inside a transaction. */
 export function nextSeq(name, prefix, pad = 4) {

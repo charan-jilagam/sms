@@ -3,11 +3,12 @@ import { all, get } from '../db/index.js';
 import { ah, bad, date, today, addDays, oneOf, money } from '../utils/http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { sendRows } from '../utils/csv.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate, requireRole('admin', 'finance'));
 
-r.get('/fee-collection', ah((req, res) => {
+r.get('/fee-collection', cached({ ttl: 60 }), ah((req, res) => {
   const to = date(req.query.to || today(), 'to'), from = date(req.query.from || addDays(to, -30), 'from');
   const group = oneOf(req.query.group || 'day', ['day', 'month', 'method', 'class', 'fee_head'], 'group');
   const expr = {
@@ -22,7 +23,7 @@ r.get('/fee-collection', ah((req, res) => {
   res.json({ from, to, group, rows, total: money(rows.reduce((a, b) => a + b.total, 0)) });
 }));
 
-r.get('/outstanding', ah((req, res) => {
+r.get('/outstanding', cached({ ttl: 60 }), ah((req, res) => {
   const where = ["b.status IN ('unpaid','partial')"]; const p = [];
   if (req.query.class_id) { where.push('s.class_id = ?'); p.push(Number(req.query.class_id)); }
   if (req.query.overdue === '1') where.push("b.due_date < date('now')");
@@ -35,13 +36,13 @@ r.get('/outstanding', ah((req, res) => {
   return sendRows(req, res, rows, 'outstanding-fees');
 }));
 
-r.get('/expenses', ah((req, res) => {
+r.get('/expenses', cached({ ttl: 60 }), ah((req, res) => {
   const to = date(req.query.to || today(), 'to'), from = date(req.query.from || addDays(to, -90), 'from');
   const rows = all(`SELECT category, COUNT(*) AS entries, ROUND(SUM(amount),2) AS total FROM expenses WHERE expense_date BETWEEN ? AND ? GROUP BY category ORDER BY total DESC`, from, to);
   return sendRows(req, res, rows, 'expense-summary');
 }));
 
-r.get('/strength', ah((_req, res) => {
+r.get('/strength', cached({ ttl: 60 }), ah((_req, res) => {
   res.json({ rows: all(`SELECT c.name || '-' || c.section AS class, c.capacity, COUNT(s.id) AS students,
      SUM(s.gender = 'male') AS boys, SUM(s.gender = 'female') AS girls
      FROM classes c LEFT JOIN students s ON s.class_id = c.id AND s.status = 'active' GROUP BY c.id ORDER BY c.name, c.section`) });

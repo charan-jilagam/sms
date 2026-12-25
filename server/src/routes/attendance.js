@@ -6,12 +6,13 @@ import { audit } from '../utils/audit.js';
 import { notifyFamily } from '../utils/notify.js';
 import { studentAccess, ownClassOrAdmin } from '../utils/access.js';
 import { sendRows } from '../utils/csv.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
 
 // Class roster for a date (CT / admin mark; subject teachers read-only)
-r.get('/class/:classId', requireRole('admin', 'teacher'), ah((req, res) => {
+r.get('/class/:classId', requireRole('admin', 'teacher'), cached({ ttl: 15 }), ah((req, res) => {
   const level = ownClassOrAdmin(req.user, req.params.classId);
   const d = date(req.query.date || today(), 'date');
   const rows = all(`SELECT s.id AS student_id, s.name, s.roll_no, s.admission_no, a.status, a.note,
@@ -53,7 +54,7 @@ r.post('/class/:classId', requireRole('admin', 'teacher'), ah((req, res) => {
 }));
 
 // A student's attendance - defaults to the last 3 months
-r.get('/student/:id', ah((req, res) => {
+r.get('/student/:id', cached({ ttl: 15 }), ah((req, res) => {
   const { student } = studentAccess(req.user, req.params.id);
   const to = date(req.query.to || today(), 'to');
   const from = date(req.query.from || addDays(to, -92), 'from');
@@ -67,7 +68,7 @@ r.get('/student/:id', ah((req, res) => {
 }));
 
 // Per-student % for a class over a range (admin / teachers of the class)
-r.get('/report', requireRole('admin', 'teacher'), ah((req, res) => {
+r.get('/report', requireRole('admin', 'teacher'), cached({ ttl: 30 }), ah((req, res) => {
   const cid = int(req.query.class_id, 'class_id');
   ownClassOrAdmin(req.user, cid);
   const to = date(req.query.to || today(), 'to');
