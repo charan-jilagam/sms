@@ -14,6 +14,7 @@ const { migrate } = await import('./migrate.js');
 const { recalcInvoice, recordPayment } = await import('../utils/billing.js');
 const { addDays, today } = await import('../utils/http.js');
 const { generatePayroll } = await import('../routes/hr.js');
+const { bootstrapSchool } = await import('./bootstrap.js');
 
 // deterministic PRNG so every demo database is identical
 let seed = 20261121; const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
@@ -32,16 +33,10 @@ export const CREDENTIALS = [
   ['Bus driver', 'driver1@school.test', 'Driver@123'],
 ];
 
-export function seedBaseline({ adminEmail = 'admin@school.test', adminPassword = 'Admin@123' } = {}) {
-  const defaults = { school_name: 'Sunrise Public School', school_address: '12 Lake View Road, Visakhapatnam', school_phone: '+91 891 000 0000', currency: 'INR', academic_year: '2026-27', late_fee_percent: '2', reminder_days_before: '3', fiscal_start_month: '4' };
-  for (const [k, v] of Object.entries(defaults)) setSetting(k, v);
-  const P = [['Period 1', '09:00', '09:45'], ['Period 2', '09:45', '10:30'], ['Break', '10:30', '10:50', 1], ['Period 3', '10:50', '11:35'], ['Period 4', '11:35', '12:20'], ['Lunch', '12:20', '13:00', 1], ['Period 5', '13:00', '13:45'], ['Period 6', '13:45', '14:30']];
-  P.forEach((p, i) => run('INSERT OR IGNORE INTO periods(name, seq, start_time, end_time, is_break) VALUES (?,?,?,?,?)', p[0], i + 1, p[1], p[2], p[3] || 0));
-  if (!get('SELECT 1 x FROM id_templates')) {
-    run("INSERT INTO id_templates(name, orientation, primary_color, accent_color, is_default) VALUES ('Classic Indigo','portrait','#4f46e5','#f59e0b',1)");
-    run("INSERT INTO id_templates(name, orientation, primary_color, accent_color) VALUES ('Fresh Green','landscape','#059669','#f97316')");
-  }
-  if (!get("SELECT 1 x FROM users WHERE role='admin'")) run("INSERT INTO users(name, email, password_hash, role, status) VALUES ('School Admin', ?, ?, 'admin', 'active')", adminEmail, hash(adminPassword));
+export function seedBaseline({ adminEmail = 'admin@school.test', adminPassword = 'Admin@123', schoolName = 'Sunrise Public School' } = {}) {
+  bootstrapSchool({ schoolName, adminName: 'School Admin', adminEmail, adminPassword, address: '12 Lake View Road, Visakhapatnam', phone: '+91 891 000 0000', demo: true });
+  setSetting('school_name', schoolName);
+  setSetting('academic_year', '2026-27');
 }
 
 export function seedDemo() {
@@ -182,9 +177,48 @@ export function seedDemo() {
   run("INSERT INTO expenses(expense_date, category, vendor, description, amount, added_by) VALUES (date('now','-5 days'),'Payroll','Staff',?,?,?)", `Salaries for ${month}`, get('SELECT SUM(net) t FROM payslips WHERE run_id = ?', g.id).t, finance);
   run('INSERT INTO staff_leaves(employee_id, leave_type, from_date, to_date, reason) VALUES ((SELECT id FROM employees WHERE name = ?),?,?,?,?)', 'Meera Nair', 'sick', addDays(t0, 1), addDays(t0, 2), 'Viral fever');
 
+  // ---- VIDYORA modules: activities, uniforms, a medical camp ----
+  run("INSERT INTO activities(name, category, student_fee, outsider_fee, coach_name, schedule, capacity) VALUES ('Skating','sports',1200,1500,'Coach Arjun','Mon / Wed 5:00 PM',30), ('Cricket','sports',800,1000,'Coach Dev','Tue / Thu 4:30 PM',40)");
+  for (const [n, sz, price, stock] of [['Shirt', 'S', 350, 40], ['Shirt', 'M', 350, 40], ['Shirt', 'L', 380, 30], ['Trousers', 'M', 420, 30], ['Skirt', 'M', 400, 25], ['Tie', 'Free', 120, 60], ['PE T-shirt', 'M', 300, 40]]) run('INSERT INTO uniform_items(name, size, price, stock) VALUES (?,?,?,?)', n, sz, price, stock);
+  run("INSERT INTO medical_camps(name, camp_date, organization, doctor_name, location) VALUES ('Annual health check-up', date('now','-20 day'), 'City Hospital', 'Dr. Mehta', 'School hall')");
+
+  // ---- timetable + lesson plans (previous, current and next week) so the planner is not empty ----
+  {
+    const pids = all('SELECT id FROM periods WHERE is_break = 0 ORDER BY seq LIMIT 4').map((x) => x.id);
+    const order = ['ENG', 'MAT', 'SCI', 'SOC', 'HIN', 'COM', 'PED'];
+    const TOPICS = {
+      ENG: [['Nouns and pronouns', 'Identify and use common, proper and collective nouns', 'Word hunt in a short passage; pair sentence-building', 'Workbook p. 12-14', 'Oral quiz', 'Write 10 sentences using proper nouns'], ['Reading comprehension: The Lost Kite', 'Read a story aloud and answer who/what/why questions', 'Group reading, then retell in own words', 'Reader unit 3', 'Five-question worksheet', 'Write a short summary'], ['Letter writing: to a friend', 'Know the parts of an informal letter', 'Model letter on the board; students draft', 'Notebook, sample letters', 'Peer review of drafts', 'Write a letter to a cousin'], ['Tenses: simple present and past', 'Choose the right tense for a sentence', 'Action charades for verbs', 'Grammar card set', 'Fill-in-the-blanks', 'Exercise 4 on tenses']],
+      MAT: [['Whole numbers and place value', 'Read, write and compare numbers up to 10 lakh', 'Place-value chart game', 'Number cards, abacus', 'Mini test (10 marks)', 'Textbook ex. 1.2'], ['Factors and multiples', 'Find factors and common multiples using lists', 'Factor rainbow activity', 'Chart paper', 'Exit ticket', 'Ex. 3.1 Q1-6'], ['Fractions: equivalent and simplest form', 'Write equivalent fractions and reduce them', 'Paper folding to show halves, quarters', 'Fraction strips', 'Class test', 'Ex. 4.2 Q1-8'], ['Perimeter and area of rectangles', 'Calculate perimeter and area with formulas', 'Measure the classroom floor tiles', 'Metre scale, grid sheets', 'Problem solving round', 'Draw and find the area of 3 rectangles']],
+      SCI: [['Food: where does it come from?', 'Sort food by plant or animal source', 'Make a food-source chart', 'Textbook ch. 1, pictures', 'Oral questions', 'Collect 5 food labels'], ['Components of food', 'Name nutrients and their uses', 'Test starch with iodine solution (demo)', 'Iodine, potato, bread', 'Lab observation sheet', 'Make a balanced plate drawing'], ['Fibre to fabric', 'Distinguish natural and synthetic fibres', 'Fabric swatch sorting', 'Cloth samples', 'Quick quiz', 'Stick 4 fabric samples in notebook'], ['Sorting materials into groups', 'Classify materials by properties', 'Float or sink experiment', 'Bucket of water, objects', 'Observation table', 'List 10 materials at home']],
+      SOC: [['What, where, how and when?', 'Understand how we know about the past', 'Timeline of own family', 'Textbook ch. 1, maps', 'Short answers', 'Draw a personal timeline'], ['Earliest humans: hunter-gatherers', 'Describe the life of early people', 'Cave-art drawing activity', 'Charcoal, chart paper', 'Class discussion marks', 'Write 5 lines on tools of early humans'], ['Maps and globes', 'Read directions and symbols on a map', 'Treasure hunt with a classroom map', 'Atlas, map of India', 'Map-marking test', 'Mark 5 states on an outline map'], ['The Earth: latitudes and longitudes', 'Locate a place using coordinates', 'Orange-peel globe demo', 'Globe, oranges', 'Worksheet', 'Find the coordinates of your city']],
+      HIN: [['Varnamala aur matra', 'Letters and matras ka abhyas', 'Flash cards khel', 'Pathyapustak p. 8', 'Maukhik prashn', 'Matra wale 10 shabd likhiye'], ['Kavita: Machhli jal ki rani hai', 'Kavita ka bhav samajhna', 'Sasvar kavita path', 'Kavita chart', 'Prashn-uttar', 'Kavita yaad kijiye'], ['Sangya ke bhed', 'Vyaktivachak aur jativachak sangya pehchanna', 'Shabd antakshari', 'Workbook', 'Chhota test', 'Abhyas 3'], ['Patra lekhan', 'Anaupcharik patra likhna', 'Namuna patra', 'Copy', 'Copy check', 'Mitra ko patra']],
+      COM: [['Parts of a computer', 'Identify input and output devices', 'Label the computer diagram', 'Lab, diagram sheet', 'Labelling quiz', 'Draw a desktop and label it'], ['Using the mouse and keyboard', 'Type with correct finger position', 'Typing practice in the lab', 'Typing tutor software', 'Typing speed check', 'Practice typing your full name'], ['Introduction to Paint', 'Draw shapes and fill colours', 'Draw a house in Paint', 'Computer lab', 'Practical marks', 'Sketch a house on paper'], ['Safe use of the internet', 'List five rules of staying safe online', 'Role-play: stranger online', 'Poster paper', 'Oral questions', 'Make a safety poster']],
+      PED: [['Warm-up and stretching', 'Perform a safe 10-minute warm-up', 'Jogging, stretches, relay', 'Playground', 'Teacher observation', 'Practise 5 stretches at home'], ['Basic athletics: running', 'Use correct sprint start', '30 m sprint trials', 'Stopwatch, cones', 'Time record', 'None'], ['Team game: kho-kho', 'Understand rules and positions', 'Practice match', 'Poles, whistle', 'Game observation', 'None'], ['Yoga: surya namaskar', 'Follow the 12 steps with breathing', 'Guided practice', 'Yoga mats', 'Demonstration', 'Practise 3 rounds at home']],
+    };
+    const Mon = (d) => { const x = new Date(`${d}T00:00:00Z`); const w = (x.getUTCDay() + 6) % 7; x.setUTCDate(x.getUTCDate() - w); return x.toISOString().slice(0, 10); };
+    const todayD = today(); const monday = Mon(todayD); const counters = {};
+    const slot = (ci, d, k) => order[(d * 2 + k + (ci ? 3 : 0)) % 7];
+    classes.slice(0, 2).forEach((cid, ci) => {
+      for (let d = 0; d < 6; d++) for (let k = 0; k < pids.length; k++) {
+        const code = slot(ci, d, k);
+        run('INSERT OR IGNORE INTO timetable(class_id, day, period_id, subject_id, teacher_id) VALUES (?,?,?,?,?)', cid, d + 1, pids[k], subj[code], subjTeacher[code]);
+      }
+      for (let w = -1; w <= 1; w++) for (let d = 0; d < 5; d++) {
+        const day = addDays(monday, w * 7 + d);
+        for (let k = 0; k < pids.length; k++) {
+          const code = slot(ci, d, k); const key = `${cid}:${code}`; const n = (counters[key] = (counters[key] ?? -1) + 1);
+          const [topic, objectives, activities, resources, assessment, homework] = TOPICS[code][n % TOPICS[code].length];
+          const status = day < todayD ? (d === 4 && k === 3 ? 'skipped' : 'completed') : day === todayD ? 'in_progress' : 'planned';
+          run('INSERT OR IGNORE INTO lesson_plans(class_id, subject_id, period_id, plan_date, teacher_id, topic, objectives, activities, resources, assessment, homework, status, remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            cid, subj[code], pids[k], day, subjTeacher[code], topic, objectives, activities, resources, assessment, homework, status, status === 'skipped' ? 'Sports-day practice took this period' : null);
+        }
+      }
+    });
+  }
+
   // a few welcome notifications
   run("INSERT INTO notifications(user_id, title, body, kind, link) VALUES (?,?,?,?,?)", parent1, 'Fee reminder: Tuition Fee (Term 2)', 'Due in 3 days. Pay online from the Fees page.', 'fee', '/fees');
-  run("INSERT INTO notifications(user_id, title, body, kind, link) VALUES (?,?,?,?,?)", admin, 'Welcome to School ERP', 'Demo data has been loaded.', 'info', '/');
+  run("INSERT INTO notifications(user_id, title, body, kind, link) VALUES (?,?,?,?,?)", admin, 'Welcome to VIDYORA', 'Demo data has been loaded.', 'info', '/');
   // pending self-registration for the approval demo
   run("INSERT INTO users(name, email, mobile, password_hash, role, status, meta) VALUES ('Sunita Patel', 'sunita@example.com', '9444444401', ?, 'parent', 'pending', ?)", hP, JSON.stringify([{ admission_no: 'ADM2026-0005', relation: 'mother' }]));
   run("INSERT INTO users(name, email, mobile, password_hash, role, status) VALUES ('Mohan Das', NULL, '9444444402', ?, 'driver', 'pending')", hD);
@@ -202,5 +236,13 @@ if (isMain) {
     console.log('\nDemo data loaded. Sign-in credentials:\n');
     for (const [who, login, pwd] of CREDENTIALS) console.log(`  ${who.padEnd(24)} ${login.padEnd(24)} ${pwd}`);
     console.log('');
+  }
+  // A second, empty school so the group-of-schools screens have something to show. Skip with SEED_SECOND_SCHOOL=0.
+  if (process.env.SEED_SECOND_SCHOOL !== '0' && !process.argv.includes('--minimal')) {
+    const { createSchool, platform } = await import('./tenants.js');
+    if (!platform().prepare("SELECT 1 FROM schools WHERE code = 'greenfield'").get()) {
+      await createSchool({ code: 'greenfield', name: 'Greenfield Academy', adminName: 'Greenfield Admin', adminEmail: 'admin@greenfield.test', adminPassword: 'Admin@123', address: 'Second school of the group' });
+      console.log('  Second school "greenfield"      admin@greenfield.test    Admin@123\n');
+    }
   }
 }

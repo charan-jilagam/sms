@@ -31,5 +31,15 @@ export const config = {
   textbee: { apiKey: env.TEXTBEE_API_KEY || '', deviceId: env.TEXTBEE_DEVICE_ID || '' },
   smsCountryCode: env.SMS_DEFAULT_COUNTRY_CODE || '+91',
   enableCron: env.ENABLE_CRON === '1',            // scheduler is OFF unless ENABLE_CRON=1
+  // ---- VIDYORA multi-school -------------------------------------------------------------------------------
+  // Every school (tenant) has its own SQLite file; the group registry lives in platform.db next to the default school's DB.
+  defaultSchoolCode: (env.DEFAULT_SCHOOL_CODE || 'main').toLowerCase(),
+  platformDbPath: env.DB_PATH === ':memory:' ? ':memory:' : path.join(path.dirname(env.DB_PATH ? path.resolve(root, env.DB_PATH) : path.join(root, 'data', 'school.db')), 'platform.db'),
+  schoolsDir: path.join(path.dirname(env.DB_PATH && env.DB_PATH !== ':memory:' ? path.resolve(root, env.DB_PATH) : path.join(root, 'data', 'school.db')), 'schools'),
+  platformAdmin: { email: env.PLATFORM_ADMIN_EMAIL || '', password: env.PLATFORM_ADMIN_PASSWORD || '' },
+  // Face-recognition service (https://github.com/charan-jilagam/face-recognition-system). When set here it applies to every school.
+  frs: { url: (env.FRS_URL || '').trim().replace(/\/+$/, ''), apiKey: env.FRS_API_KEY || '' },
+  publicSchoolList: env.PUBLIC_SCHOOL_LIST !== '0',  // show the school picker on the login page
+  timezone: env.SCHOOL_TZ || env.TZ || 'Asia/Kolkata',
   clientDist: path.resolve(root, '..', 'client', 'dist'),
 };

@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
-import { get, run, all, tx } from '../db/index.js';
-import { ah, bad, str, mobile as vMobile, oneOf, unauthorized, forbidden } from '../utils/http.js';
-import { signToken, authenticate } from '../middleware/auth.js';
+import { get, run, all, tx, runInTenant, getSetting } from '../db/index.js';
+import { ah, bad, notFound, str, mobile as vMobile, oneOf, unauthorized, forbidden } from '../utils/http.js';
+import { signToken, signPlatformToken, authenticate, authenticateAny } from '../middleware/auth.js';
+import { platform, tenantFor, onlyActiveSchoolCode } from '../db/tenants.js';
+import { publicTenant, schoolCodeOf } from '../middleware/tenant.js';
 import { audit } from '../utils/audit.js';
 import { notifyAdmins } from '../utils/notify.js';
 import { queueEmail, passwordResetEmail, passwordChangedEmail } from '../utils/mail.js';
@@ -33,26 +35,48 @@ function findLoginUser(identifier) {
 
 export const publicUser = (u) => ({
   id: u.id, name: u.name, email: u.email, mobile: u.mobile, role: u.role, status: u.status,
-  must_change_password: !!u.must_change_password,
+  must_change_password: !!u.must_change_password, branch_id: u.branch_id ?? null,
 });
+const schoolInfo = (t) => ({ code: t.code, name: getSetting('school_name', t.name) });
+const tooMany = () => Object.assign(new Error('Too many attempts. Try again in a few minutes.'), { status: 429 });
 
+/**
+ * Sign in. `school` (the school code) picks the school; it can be left out when the installation has a single school.
+ * Group owners sign in without a school and get a console token.
+ */
 r.post('/login', ah((req, res) => {
   const identifier = str(req.body.identifier, 'Email / mobile / admission no', { max: 120 });
   const password = str(req.body.password, 'Password', { max: 200 });
-  const key = `${req.ip}|${identifier.toLowerCase()}`;
-  if (throttled(key)) throw new (class extends Error { status = 429 })('Too many attempts. Try again in a few minutes.');
-  const u = findLoginUser(identifier);
-  if (!u || !bcrypt.compareSync(password, u.password_hash)) { markFail(key); throw unauthorized('Invalid credentials'); }
-  if (u.status === 'pending') throw forbidden('Your account is awaiting admin approval.');
-  if (u.status === 'rejected') throw forbidden('Your registration was not approved. Please contact the school.');
-  if (u.status === 'inactive') throw forbidden('Your account is deactivated. Please contact the school office.');
-  fails.delete(key);
-  run("UPDATE users SET last_login_at = datetime('now') WHERE id = ?", u.id);
-  audit({ user: u, ip: req.ip }, 'login', 'user', u.id);
-  res.json({ token: signToken(u), user: publicUser(u) });
+  const code = schoolCodeOf(req);
+  const key = `${req.ip}|${code}|${identifier.toLowerCase()}`;
+  if (throttled(key)) throw tooMany();
+  if (!code || code === 'platform') {
+    const pa = platform().prepare("SELECT * FROM platform_admins WHERE email = ? COLLATE NOCASE AND status = 'active'").get(identifier.trim());
+    if (pa) {
+      if (!bcrypt.compareSync(password, pa.password_hash)) { markFail(key); throw unauthorized('Invalid credentials'); }
+      fails.delete(key);
+      return res.json({ token: signPlatformToken(pa), user: { id: pa.id, name: pa.name, email: pa.email, role: 'superadmin', status: 'active', must_change_password: false } });
+    }
+    if (code === 'platform') { markFail(key); throw unauthorized('Invalid credentials'); }
+  }
+  const chosen = code || onlyActiveSchoolCode();
+  if (!chosen) throw bad('Please choose your school');
+  const tenant = tenantFor(chosen);
+  if (!tenant) { markFail(key); throw unauthorized('Invalid credentials'); }
+  return runInTenant(tenant, () => {
+    const u = findLoginUser(identifier);
+    if (!u || !bcrypt.compareSync(password, u.password_hash)) { markFail(key); throw unauthorized('Invalid credentials'); }
+    if (u.status === 'pending') throw forbidden('Your account is awaiting admin approval.');
+    if (u.status === 'rejected') throw forbidden('Your registration was not approved. Please contact the school.');
+    if (u.status === 'inactive') throw forbidden('Your account is deactivated. Please contact the school office.');
+    fails.delete(key);
+    run("UPDATE users SET last_login_at = datetime('now') WHERE id = ?", u.id);
+    audit({ user: u, ip: req.ip }, 'login', 'user', u.id);
+    res.json({ token: signToken(u, tenant), user: publicUser(u), school: schoolInfo(tenant) });
+  });
 }));
 
-r.post('/register', ah((req, res) => {
+r.post('/register', publicTenant, ah((req, res) => {
   const b = req.body;
   const role = oneOf(b.role, ['parent', 'driver', 'teacher', 'finance'], 'role');
   const name = str(b.name, 'Name', { max: 100 });
@@ -72,10 +96,11 @@ r.post('/register', ah((req, res) => {
   res.status(201).json({ message: 'Registration received. You can sign in once the school admin approves your account.' });
 }));
 
-r.get('/me', authenticate, ah((req, res) => {
+r.get('/me', authenticateAny, ah((req, res) => {
+  if (req.user.platform) return res.json({ user: { ...req.user, status: 'active', must_change_password: false }, unread: 0, school: null });
   const u = get('SELECT * FROM users WHERE id = ?', req.user.id);
   const unread = get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', u.id).n;
-  res.json({ user: publicUser(u), unread });
+  res.json({ user: publicUser(u), unread, school: schoolInfo(req.tenant), impersonated: !!req.impersonatedBy });
 }));
 
 r.post('/change-password', authenticate, ah((req, res) => {
@@ -87,7 +112,7 @@ r.post('/change-password', authenticate, ah((req, res) => {
   run('UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?', bcrypt.hashSync(next, 10), u.id);
   const fresh = get('SELECT * FROM users WHERE id = ?', u.id);
   audit(req, 'change_password', 'user', u.id);
-  res.json({ token: signToken(fresh), user: publicUser(fresh) });
+  res.json({ token: signToken(fresh, req.tenant), user: publicUser(fresh) });
 }));
 
 r.put('/profile', authenticate, ah((req, res) => {
@@ -102,9 +127,9 @@ const RESET_MINUTES = 30;
 const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
 // Always answers the same way, so the form can't be used to discover which e-mail addresses have accounts.
-r.post('/forgot-password', ah((req, res) => {
+r.post('/forgot-password', publicTenant, ah((req, res) => {
   const email = str(req.body.email, 'Email', { max: 120 }).toLowerCase();
-  const key = `forgot|${req.ip}`;
+  const key = `forgot|${req.ip}|${req.tenant.code}`;
   if (!throttled(key)) {
     markFail(key); // every request counts, so a flood from one address is slowed down
     const u = get("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND status = 'active'", email);
@@ -115,7 +140,7 @@ r.post('/forgot-password', ah((req, res) => {
         run("UPDATE password_resets SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL", u.id);
         run(`INSERT INTO password_resets(user_id, token_hash, expires_at) VALUES (?, ?, datetime('now', '+${RESET_MINUTES} minutes'))`, u.id, hashToken(token));
       });
-      const link = `${config.appUrl}/reset-password?token=${token}`;
+      const link = `${config.appUrl}/reset-password?token=${token}&school=${encodeURIComponent(req.tenant.code)}`;
       const mail = passwordResetEmail({ name: u.name, link, minutes: RESET_MINUTES });
       queueEmail(u.email, mail.subject, mail.body);
       audit({ user: u, ip: req.ip }, 'password_reset_requested', 'user', u.id);
@@ -124,7 +149,7 @@ r.post('/forgot-password', ah((req, res) => {
   res.json({ message: 'If an account uses that e-mail address, a reset link is on its way. The link is valid for 30 minutes.' });
 }));
 
-r.post('/reset-password', ah((req, res) => {
+r.post('/reset-password', publicTenant, ah((req, res) => {
   const token = str(req.body.token, 'Reset link', { max: 200 });
   const next = str(req.body.new_password, 'New password', { min: 8, max: 100 });
   const row = get("SELECT user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')", hashToken(token));

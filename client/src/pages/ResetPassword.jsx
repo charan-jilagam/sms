@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams, useLocation } from 'react-router-dom';
 import { GraduationCap, KeyRound, MailCheck } from 'lucide-react';
-import { api } from '../lib/api.js';
+import { api, setSchool } from '../lib/api.js';
 import { Alert, Button, Input } from '../components/ui.jsx';
 
 /** Public page for /forgot-password (ask for a reset link) and /reset-password?token=… (choose a new password). */
@@ -9,6 +9,8 @@ export default function ResetPassword() {
   const loc = useLocation();
   const [params] = useSearchParams();
   const token = params.get('token') || '';
+  const schoolParam = (params.get('school') || '').toLowerCase();
+  if (schoolParam) setSchool(schoolParam);   // the e-mailed link names the school; the request carries it in X-School
   const isReset = loc.pathname === '/reset-password';
 
   const [email, setEmail] = useState('');
@@ -36,7 +38,7 @@ export default function ResetPassword() {
   return (
     <div className="auth">
       <section className="auth-hero">
-        <div className="row" style={{ gap: 12 }}><div className="brand-logo"><GraduationCap color="#fff" /></div><b style={{ fontSize: 18 }}>School ERP</b></div>
+        <div className="row" style={{ gap: 12 }}><div className="brand-logo"><GraduationCap color="#fff" /></div><b style={{ fontSize: 18 }}>VIDYORA</b></div>
         <div>
           <h1>{isReset ? 'Choose a new password.' : 'Forgot your password?'}</h1>
           <p>{isReset ? 'Links expire after 30 minutes and work only once.' : 'We will e-mail you a link to set a new one. Nothing changes until you open it.'}</p>

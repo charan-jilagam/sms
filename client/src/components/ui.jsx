@@ -119,10 +119,10 @@ export function Table({ columns, rows, onRowClick, empty = 'No records found', l
   return (
     <div className="table-wrap">
       <table className="table">
-        <thead><tr>{columns.map((c) => <th key={c.key || c.title} className={c.align === 'right' ? 'right' : ''}>{c.title}</th>)}</tr></thead>
+        <thead><tr>{columns.map((c, ci) => <th key={c.key || c.title || `c${ci}`} className={c.align === 'right' ? 'right' : ''}>{c.title}</th>)}</tr></thead>
         <tbody>{rows.map((r, i) => (
           <tr key={r[rowKey] ?? i} className={onRowClick ? 'clickable' : ''} onClick={() => onRowClick?.(r)}>
-            {columns.map((c) => <td key={c.key || c.title} className={`${c.align === 'right' ? 'right mono' : ''} ${c.nowrap ? 'nowrap' : ''}`}>{c.render ? c.render(r) : r[c.key]}</td>)}
+            {columns.map((c, ci) => <td key={c.key || c.title || `c${ci}`} className={`${c.align === 'right' ? 'right mono' : ''} ${c.nowrap ? 'nowrap' : ''}`}>{c.render ? c.render(r) : r[c.key]}</td>)}
           </tr>))}
         </tbody>
       </table>

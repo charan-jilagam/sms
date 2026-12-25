@@ -4,6 +4,8 @@ import { ah, today, addDays, money } from '../utils/http.js';
 import { authenticate } from '../middleware/auth.js';
 import { teacherClasses, childIds, driverVehicle } from '../utils/access.js';
 import { employeeOfUser } from '../utils/hr.js';
+import { branchSql } from '../utils/branch.js';
+import { localParts } from '../utils/tz.js';
 
 const r = Router();
 r.use(authenticate);
@@ -16,6 +18,8 @@ r.get('/', ah((req, res) => {
   const base = { role, unread };
 
   if (role === 'admin') {
+    const bS = branchSql(req, 's.branch_id'); const bC = branchSql(req, 'c.branch_id');   // a branch-restricted admin only sees their own branch
+    const nowL = localParts();
     const att7 = [...Array(7)].map((_, i) => addDays(t, i - 6)).map((d) => {
       const x = get("SELECT COALESCE(SUM(status='P'),0) p, COUNT(*) n FROM attendance WHERE date = ? AND status IN ('P','A')", d);
       return { date: d, percent: x.n ? Math.round((x.p / x.n) * 1000) / 10 : null };
@@ -23,9 +27,9 @@ r.get('/', ah((req, res) => {
     const months = [...Array(6)].map((_, i) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - (5 - i)); return d.toISOString().slice(0, 7); });
     return res.json({ ...base,
       counts: {
-        students: get("SELECT COUNT(*) n FROM students WHERE status='active'").n, inactive_students: get("SELECT COUNT(*) n FROM students WHERE status='inactive'").n,
+        students: get(`SELECT COUNT(*) n FROM students s WHERE s.status='active' AND ${bS.sql}`, ...bS.params).n, inactive_students: get(`SELECT COUNT(*) n FROM students s WHERE s.status='inactive' AND ${bS.sql}`, ...bS.params).n,
         teachers: get("SELECT COUNT(*) n FROM users WHERE role='teacher' AND status='active'").n, parents: get("SELECT COUNT(*) n FROM users WHERE role='parent' AND status='active'").n,
-        drivers: get("SELECT COUNT(*) n FROM users WHERE role='driver' AND status='active'").n, classes: get('SELECT COUNT(*) n FROM classes').n,
+        drivers: get("SELECT COUNT(*) n FROM users WHERE role='driver' AND status='active'").n, classes: get(`SELECT COUNT(*) n FROM classes c WHERE ${bC.sql}`, ...bC.params).n,
       },
       pending: {
         approvals: get("SELECT COUNT(*) n FROM users WHERE status='pending'").n, leaves: get("SELECT COUNT(*) n FROM leaves WHERE status='pending'").n,
@@ -33,16 +37,18 @@ r.get('/', ah((req, res) => {
         open_tickets: get("SELECT COUNT(*) n FROM tickets WHERE status IN ('open','in_progress')").n, deposits: get("SELECT COUNT(*) n FROM deposits WHERE status = 'slip_submitted'").n,
       },
       finance: {
-        collected_month: sum("SELECT SUM(amount) t FROM payments WHERE status='success' AND substr(paid_at,1,7)=?", month),
-        outstanding: sum("SELECT SUM(balance) t FROM v_invoice_balance WHERE status IN ('unpaid','partial')"),
-        overdue: sum("SELECT SUM(balance) t FROM v_invoice_balance WHERE status IN ('unpaid','partial') AND due_date < date('now')"),
-        expenses_month: sum('SELECT SUM(amount) t FROM expenses WHERE substr(expense_date,1,7)=?', month),
+        collected_month: sum(`SELECT SUM(p.amount) t FROM payments p JOIN students s ON s.id = p.student_id WHERE p.status='success' AND substr(p.paid_at,1,7)=? AND ${bS.sql}`, month, ...bS.params),
+        outstanding: sum(`SELECT SUM(b.balance) t FROM v_invoice_balance b JOIN students s ON s.id = b.student_id WHERE b.status IN ('unpaid','partial') AND ${bS.sql}`, ...bS.params),
+        overdue: sum(`SELECT SUM(b.balance) t FROM v_invoice_balance b JOIN students s ON s.id = b.student_id WHERE b.status IN ('unpaid','partial') AND b.due_date < date('now') AND ${bS.sql}`, ...bS.params),
+        expenses_month: sum(`SELECT SUM(amount) t FROM expenses e WHERE substr(expense_date,1,7)=? AND ${branchSql(req, 'e.branch_id').sql}`, month, ...branchSql(req, 'e.branch_id').params),
       },
-      today_attendance: get("SELECT COALESCE(SUM(status='P'),0) present, COALESCE(SUM(status='A'),0) absent, COALESCE(SUM(status='L'),0) on_leave FROM attendance WHERE date = ?", t),
-      classes_unmarked: all("SELECT c.name || '-' || c.section AS label FROM classes c WHERE EXISTS (SELECT 1 FROM students s WHERE s.class_id = c.id AND s.status='active') AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.class_id = c.id AND a.date = ?)", t).map((x) => x.label),
+      staff_today: (() => { const bE = branchSql(req, 'e.branch_id'); const rows = all(`SELECT a.status, a.late_minutes, a.first_in FROM employees e LEFT JOIN staff_attendance a ON a.employee_id = e.id AND a.date = ? WHERE e.status = 'active' AND e.type = 'teacher' AND ${bE.sql}`, nowL.date, ...bE.params);
+        return { teachers: rows.length, checked_in: rows.filter((x) => x.first_in).length, late: rows.filter((x) => x.late_minutes > 5).length, alerts: get('SELECT COUNT(*) n FROM staff_alerts WHERE alert_date = ? AND ack_at IS NULL', nowL.date).n }; })(),
+      today_attendance: get(`SELECT COALESCE(SUM(a.status='P'),0) present, COALESCE(SUM(a.status='A'),0) absent, COALESCE(SUM(a.status='L'),0) on_leave FROM attendance a JOIN classes c ON c.id = a.class_id WHERE a.date = ? AND ${bC.sql}`, t, ...bC.params),
+      classes_unmarked: all(`SELECT c.name || '-' || c.section AS label FROM classes c WHERE ${bC.sql} AND EXISTS (SELECT 1 FROM students s WHERE s.class_id = c.id AND s.status='active') AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.class_id = c.id AND a.date = ?)`, ...bC.params, t).map((x) => x.label),
       attendance_trend: att7,
       collection_series: months.map((m) => ({ month: m, collected: sum("SELECT SUM(amount) t FROM payments WHERE status='success' AND substr(paid_at,1,7)=?", m), outstanding: sum("SELECT SUM(balance) t FROM v_invoice_balance WHERE status IN ('unpaid','partial') AND substr(due_date,1,7)=?", m) })),
-      class_strength: all("SELECT c.name || '-' || c.section AS label, COUNT(s.id) AS value FROM classes c LEFT JOIN students s ON s.class_id = c.id AND s.status='active' GROUP BY c.id ORDER BY c.name, c.section"),
+      class_strength: all(`SELECT c.name || '-' || c.section AS label, COUNT(s.id) AS value FROM classes c LEFT JOIN students s ON s.class_id = c.id AND s.status='active' WHERE ${bC.sql} GROUP BY c.id ORDER BY c.name, c.section`, ...bC.params),
       buses_running: get("SELECT COUNT(*) n FROM trips WHERE status='running'").n, upcoming: upcoming(),
     });
   }

@@ -1,27 +1,73 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
-import { get } from '../db/index.js';
-import { unauthorized, forbidden, HttpError } from '../utils/http.js';
+import { get, currentTenant, runInTenant } from '../db/index.js';
+import { platform, tenantFor } from '../db/tenants.js';
+import { unauthorized, forbidden, bad, HttpError } from '../utils/http.js';
+import { assertApiAllowed } from '../utils/features.js';
 
-export function signToken(user) {
-  return jwt.sign({ sub: user.id, v: user.token_version }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
+export function signToken(user, tenant = currentTenant(), extra = {}, expiresIn = config.jwtExpiresIn) {
+  return jwt.sign({ sub: user.id, v: user.token_version, sch: tenant.code, ...extra }, config.jwtSecret, { expiresIn });
+}
+export function signPlatformToken(pu) {
+  return jwt.sign({ sub: pu.id, v: pu.token_version, pl: 1 }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
+}
+
+const bearer = (req) => { const h = req.headers.authorization || ''; return h.startsWith('Bearer ') ? h.slice(7) : req.query.token; };
+function decode(req) {
+  const token = bearer(req);
+  if (!token) throw unauthorized();
+  try { return jwt.verify(token, config.jwtSecret); } catch { throw unauthorized('Session expired, please sign in again'); }
+}
+function platformUser(payload) {
+  const pu = platform().prepare('SELECT * FROM platform_admins WHERE id = ?').get(payload.sub);
+  if (!pu || pu.token_version !== payload.v || pu.status !== 'active') throw unauthorized('Session expired, please sign in again');
+  return { id: pu.id, name: pu.name, email: pu.email, role: 'superadmin', platform: true };
 }
 
 /**
- * Verifies the JWT AND re-reads the user row on every request. A deactivated / rejected account,
- * or a bumped token_version (password reset, forced logout), is therefore locked out immediately.
+ * Verifies the JWT, puts the request inside the right school's database, AND re-reads the user row on every request.
+ * A deactivated / rejected account, or a bumped token_version (password reset, forced logout), is therefore locked out immediately.
+ * Group owner (platform) tokens are not valid for school routes: they "enter" a school to get a school token.
  */
 export function authenticate(req, _res, next) {
-  const h = req.headers.authorization || '';
-  const token = h.startsWith('Bearer ') ? h.slice(7) : req.query.token;
-  if (!token) return next(unauthorized());
+  if (req.user && req.tenant) return runInTenant(req.tenant, next);   // already done by an earlier router
   let payload;
-  try { payload = jwt.verify(token, config.jwtSecret); } catch { return next(unauthorized('Session expired, please sign in again')); }
-  const u = get('SELECT id, name, email, mobile, role, status, must_change_password, token_version FROM users WHERE id = ?', payload.sub);
-  if (!u || u.token_version !== payload.v) return next(unauthorized('Session expired, please sign in again'));
-  if (u.status !== 'active') return next(forbidden(`Your account is ${u.status}. Please contact the school office.`));
-  req.user = u;
-  next();
+  try { payload = decode(req); } catch (e) { return next(e); }
+  if (payload.pl) return next(forbidden('Open a school from the group console first'));
+  const tenant = tenantFor(payload.sch || config.defaultSchoolCode);
+  if (!tenant) return next(unauthorized('This school is not available. Please contact the group administrator.'));
+  return runInTenant(tenant, () => {
+    try {
+      const u = get('SELECT id, name, email, mobile, role, status, must_change_password, token_version, branch_id FROM users WHERE id = ?', payload.sub);
+      if (!u || u.token_version !== payload.v) return next(unauthorized('Session expired, please sign in again'));
+      if (u.status !== 'active') return next(forbidden(`Your account is ${u.status}. Please contact the school office.`));
+      assertApiAllowed(tenant.code, req.originalUrl.split('?')[0].replace(/^\/api/, '').toLowerCase());   // a feature switched off for this school answers 403
+      req.user = u; req.tenant = tenant; req.school = tenant.code;
+      if (payload.imp) req.impersonatedBy = payload.imp;
+      // Branch scope: a user tied to one branch always sees only that branch; admins / finance may pick one with X-Branch-Id (or "all").
+      req.branchId = null;
+      if (u.branch_id) req.branchId = u.branch_id;
+      else if (['admin', 'finance'].includes(u.role)) {
+        const h = req.get('x-branch-id');
+        if (h && h !== 'all') {
+          if (!/^\d+$/.test(h) || !get("SELECT 1 x FROM branches WHERE id = ? AND status = 'active'", Number(h))) return next(bad('Unknown or inactive branch. Choose a branch again.'));
+          req.branchId = Number(h);
+        }
+      }
+    } catch (e) { return next(e); }
+    return next();
+  });
+}
+
+/** Group-owner routes (create schools, enter a school). */
+export function authenticatePlatform(req, _res, next) {
+  try { const payload = decode(req); if (!payload.pl) throw forbidden('Group owner access only'); req.user = platformUser(payload); next(); } catch (e) { next(e); }
+}
+
+/** For /auth/me: accepts both a school token and a group-owner token. */
+export function authenticateAny(req, res, next) {
+  try { const payload = decode(req); if (payload.pl) { req.user = platformUser(payload); return next(); } } catch (e) { return next(e); }
+  return authenticate(req, res, next);
 }
 
 export const requireRole = (...roles) => (req, _res, next) =>
@@ -29,6 +75,7 @@ export const requireRole = (...roles) => (req, _res, next) =>
 
 export function errorHandler(err, _req, res, _next) {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...(err.extra ? { details: err.extra } : {}) });
+  if (err?.status && err?.message && !err.code) return res.status(err.status).json({ error: err.message });
   if (err?.code === 'SQLITE_CONSTRAINT_UNIQUE' || err?.code === 'SQLITE_CONSTRAINT_PRIMARYKEY') {
     return res.status(409).json({ error: friendlyConstraint(err.message) });
   }

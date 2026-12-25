@@ -22,6 +22,17 @@ import hr from './routes/hr.js';
 import system from './routes/system.js';
 import dashboard from './routes/dashboard.js';
 import admissions from './routes/admissions.js';
+import publicRoutes from './routes/public.js';
+import branches from './routes/branches.js';
+import staffing from './routes/staffing.js';
+import biometric from './routes/biometric.js';
+import care from './routes/care.js';
+import uniforms from './routes/uniforms.js';
+import activities from './routes/activities.js';
+import lessons from './routes/lessons.js';
+import papers from './routes/papers.js';
+import platformRoutes from './routes/platform.js';
+import broadcasts from './routes/broadcasts.js';
 
 export function createApp() {
   const app = express();
@@ -33,7 +44,17 @@ export function createApp() {
 
   app.get('/api/health', (_q, res) => res.json({ ok: true, time: new Date().toISOString(), db: !!get('SELECT 1 x') }));
 
+  app.use('/api/public', publicRoutes);      // school picker, logo, branding: no sign-in needed
+  app.use('/api/platform', platformRoutes);
+  app.use('/api/broadcasts', broadcasts);    // flyers / short videos / notices shared by the group owner  // group owner console (create / suspend / enter schools)
   app.use('/api/auth', auth);
+  app.use('/api/branches', branches);
+  app.use('/api/care', care);               // health, growth, medical camps
+  app.use('/api/uniforms', uniforms);
+  app.use('/api/lessons', lessons);
+  app.use('/api/qpapers', papers);        // question bank + paper builder (the older /api/papers is the file-upload list)
+  app.use('/api/activities', activities);
+  app.use('/api/biometric', biometric);      // face / device punches for staff
   app.use('/api/users', users);
   app.use('/api/students', students);
   app.use('/api', academic);          // classes, subjects, periods, timetable
@@ -45,6 +66,7 @@ export function createApp() {
   app.use('/api', requests);          // leaves, change-requests
   app.use('/api', comms);             // announcements, diary, tickets, community, notifications
   app.use('/api/transport', transport);
+  app.use('/api/hr', staffing);              // shifts, punches, live board, alerts, letters (falls through to hr for the rest)
   app.use('/api/hr', hr);
   app.use('/api/dashboard', dashboard);
   app.use('/api/system', system);

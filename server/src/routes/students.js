@@ -11,12 +11,14 @@ import { sendRows } from '../utils/csv.js';
 import fs from 'node:fs';
 import { photoAbs, savePhoto, removePhoto, photoDataUrl, photoField, detectImage } from '../utils/photo.js';
 import { assertAdmissionOpen } from './admissions.js';
+import { branchSql, pickBranch, branchOf } from '../utils/branch.js';
+import { branding } from '../utils/brand.js';
 
 const r = Router();
 r.use(authenticate);
 
 const BASE = `SELECT s.id, s.admission_no, s.name, s.mobile, s.dob, s.gender, s.blood_group, s.address, s.guardian_name,
-  s.class_id, s.roll_no, s.id_card_no, s.status, s.admitted_on, (s.photo_path IS NOT NULL) AS has_photo, s.admission_session_id, s.deactivation_reason, s.deactivated_role,
+  s.class_id, s.roll_no, s.id_card_no, s.status, s.admitted_on, COALESCE(s.branch_id, 1) AS branch_id, (s.photo_path IS NOT NULL) AS has_photo, s.admission_session_id, s.deactivation_reason, s.deactivated_role,
   c.name AS class_name, c.section AS section, c.name || '-' || c.section AS class_label
   FROM students s LEFT JOIN classes c ON c.id = s.class_id`;
 
@@ -28,7 +30,8 @@ function ftsQuery(q) {
 r.get('/', ah((req, res) => {
   const { limit, offset } = paginate(req, { max: 500 });
   const vis = visibleStudents(req.user);
-  const where = [vis.sql]; const p = [...vis.params];
+  const bs = branchSql(req, 's.branch_id');
+  const where = [vis.sql, bs.sql]; const p = [...vis.params, ...bs.params];
   if (req.query.class_id) { where.push('s.class_id = ?'); p.push(Number(req.query.class_id)); }
   if (req.query.status) { where.push('s.status = ?'); p.push(req.query.status); }
   if (req.query.q) {
@@ -68,28 +71,29 @@ function studentPayload(b, existing = {}) {
   return v;
 }
 
-r.post('/', requireRole('admin'), ah((req, res) => {
-  const v = studentPayload(req.body);
-  const sessionId = int(req.body.admission_session_id, 'admission session', { required: false, min: 1 });
-  if (sessionId) assertAdmissionOpen(sessionId); // throws 400 when the session is closed, outside its dates, or full
+/** Creates a student (and, by default, the student's login and the parent's login). Used by this route and by the admission portal. */
+export function createStudentRecord(req, body, { skipSessionCheck = false } = {}) {
+  const v = studentPayload(body);
+  const sessionId = int(body.admission_session_id, 'admission session', { required: false, min: 1 });
+  if (sessionId && !skipSessionCheck) assertAdmissionOpen(sessionId); // throws 400 when the session is closed, outside its dates, or full
   const out = tx(() => {
-    const adm = str(req.body.admission_no, 'admission no', { required: false, max: 30 })
+    const adm = str(body.admission_no, 'admission no', { required: false, max: 30 })
       || nextSeq('admission', `ADM${new Date().getFullYear()}`, 4);
     const idCard = nextSeq('idcard', `ID${new Date().getFullYear()}`, 4);
     let userId = null; let studentCred = null;
-    if (req.body.create_login !== false) {
+    if (body.create_login !== false) {
       const pwd = tempPassword();
       const info = run("INSERT INTO users(name, email, password_hash, role, status, must_change_password, created_by) VALUES (?,?,?,?, 'active', 1, ?)",
         v.name, `${adm.toLowerCase()}@students.local`, bcrypt.hashSync(pwd, 10), 'student', req.user.id);
       userId = info.lastInsertRowid; studentCred = { login: adm, temp_password: pwd };
     }
-    const info = run(`INSERT INTO students(admission_no, name, mobile, dob, gender, blood_group, address, guardian_name, class_id, roll_no, user_id, id_card_no, admitted_on, admission_session_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?, COALESCE(?, date('now')), ?)`,
+    const info = run(`INSERT INTO students(admission_no, name, mobile, dob, gender, blood_group, address, guardian_name, class_id, roll_no, user_id, id_card_no, admitted_on, admission_session_id, branch_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?, COALESCE(?, date('now')), ?, ?)`,
       adm, v.name, v.mobile, v.dob, v.gender, v.blood_group, v.address, v.guardian_name, v.class_id, v.roll_no, userId, idCard,
-      date(req.body.admitted_on, 'admitted_on', { required: false }), sessionId);
+      date(body.admitted_on, 'admitted_on', { required: false }), sessionId, v.class_id ? null : pickBranch(req, body));
     const sid = info.lastInsertRowid;
     let parentCred = null;
-    if (req.body.create_parent) {
+    if (body.create_parent) {
       const ex = get("SELECT id FROM users WHERE mobile = ? AND role = 'parent'", v.mobile);
       let pid = ex?.id;
       if (!pid) {
@@ -98,10 +102,15 @@ r.post('/', requireRole('admin'), ah((req, res) => {
           v.guardian_name || `Parent of ${v.name}`, v.mobile, bcrypt.hashSync(pwd, 10), req.user.id).lastInsertRowid;
         parentCred = { login: v.mobile, temp_password: pwd };
       }
-      run('INSERT OR IGNORE INTO parent_students(parent_user_id, student_id, relation) VALUES (?,?,?)', pid, sid, str(req.body.relation, 'relation', { required: false }) || 'guardian');
+      run('INSERT OR IGNORE INTO parent_students(parent_user_id, student_id, relation) VALUES (?,?,?)', pid, sid, str(body.relation, 'relation', { required: false }) || 'guardian');
     }
     return { id: sid, admission_no: adm, id_card_no: idCard, student_login: studentCred, parent_login: parentCred };
   });
+  return out;
+}
+
+r.post('/', requireRole('admin'), ah((req, res) => {
+  const out = createStudentRecord(req, req.body);
   audit(req, 'create_student', 'student', out.id);
   res.status(201).json(out);
 }));
@@ -230,10 +239,12 @@ r.get('/:id/idcard', ah((req, res) => {
     || get('SELECT * FROM id_templates WHERE is_default = 1') || get('SELECT * FROM id_templates LIMIT 1');
   const full = get(`${BASE} WHERE s.id = ?`, student.id);
   const school = Object.fromEntries(all("SELECT key, value FROM settings WHERE key IN ('school_name','school_address','school_phone')").map((x) => [x.key, x.value]));
+  const brand = branding(branchOf(full.branch_id));
+  if (brand.branch && !brand.branch.is_main) { school.school_address = brand.address || school.school_address; school.school_phone = brand.phone || school.school_phone; }
   // Photo is inlined as a data: URL so the printed card needs no further requests. Honours the template's show_photo switch.
   const rel = get('SELECT photo_path FROM students WHERE id = ?', student.id)?.photo_path;
   const photo_data = template?.show_photo === 0 ? null : photoDataUrl(rel);
-  res.json({ student: { ...full, photo_data }, template, school, qr: `SMS|${full.id_card_no}|${full.admission_no}|${full.mobile}` });
+  res.json({ student: { ...full, photo_data }, template, school, brand, qr: `SMS|${full.id_card_no}|${full.admission_no}|${full.mobile}` });
 }));
 
 export default r;
