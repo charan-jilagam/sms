@@ -6,12 +6,13 @@ import { audit } from '../utils/audit.js';
 import { childIds, teacherClasses } from '../utils/access.js';
 import { generateTimetable } from '../utils/timetable.js';
 import { branchSql, pickBranch } from '../utils/branch.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
 
 // ------------------------------------------------------------------ classes
-r.get('/classes', ah((req, res) => {
+r.get('/classes', cached({ ttl: 30 }), ah((req, res) => {
   let where = '1=1'; const p = [];
   if (req.user.role === 'parent' || req.user.role === 'student') {
     const ids = childIds(req.user);
@@ -52,7 +53,7 @@ r.delete('/classes/:id', requireRole('admin'), ah((req, res) => {
 }));
 
 // ----------------------------------------------------------------- subjects
-r.get('/subjects', ah((_req, res) => res.json({ rows: all('SELECT * FROM subjects ORDER BY name') })));
+r.get('/subjects', cached({ ttl: 120, scope: 'school' }), ah((_req, res) => res.json({ rows: all('SELECT * FROM subjects ORDER BY name') })));
 r.post('/subjects', requireRole('admin'), ah((req, res) => {
   const id = run('INSERT INTO subjects(name, code) VALUES (?,?)', str(req.body.name, 'Name', { max: 60 }), str(req.body.code, 'Code', { max: 12 }).toUpperCase()).lastInsertRowid;
   res.status(201).json({ id });
@@ -66,7 +67,7 @@ r.delete('/subjects/:id', requireRole('admin'), ah((req, res) => {
   run('DELETE FROM subjects WHERE id = ?', req.params.id); res.json({ ok: true });
 }));
 
-r.get('/classes/:id/subjects', ah((req, res) => {
+r.get('/classes/:id/subjects', cached({ ttl: 30 }), ah((req, res) => {
   res.json({ rows: all(`SELECT cs.id, cs.subject_id, s.name AS subject, s.code, cs.teacher_id, u.name AS teacher, cs.periods_per_week
     FROM class_subjects cs JOIN subjects s ON s.id = cs.subject_id LEFT JOIN users u ON u.id = cs.teacher_id
     WHERE cs.class_id = ? ORDER BY s.name`, req.params.id) });
@@ -89,7 +90,7 @@ r.put('/classes/:id/subjects', requireRole('admin'), ah((req, res) => {
 }));
 
 // ------------------------------------------------------------------ periods
-r.get('/periods', ah((_req, res) => res.json({ rows: all('SELECT * FROM periods ORDER BY seq') })));
+r.get('/periods', cached({ ttl: 120, scope: 'school' }), ah((_req, res) => res.json({ rows: all('SELECT * FROM periods ORDER BY seq') })));
 function periodBody(b) {
   const t = /^([01]\d|2[0-3]):[0-5]\d$/;
   const start = str(b.start_time, 'Start time'), end = str(b.end_time, 'End time');
@@ -109,7 +110,7 @@ const TT = `SELECT t.id, t.class_id, t.day, t.period_id, t.subject_id, t.teacher
   c.name || '-' || c.section AS class_label FROM timetable t JOIN subjects s ON s.id = t.subject_id
   JOIN classes c ON c.id = t.class_id LEFT JOIN users u ON u.id = t.teacher_id`;
 
-r.get('/timetable', ah((req, res) => {
+r.get('/timetable', cached({ ttl: 30 }), ah((req, res) => {
   const { role, id } = req.user;
   let rows;
   if (req.query.teacher === 'me' || (role === 'teacher' && !req.query.class_id)) rows = all(`${TT} WHERE t.teacher_id = ?`, id);

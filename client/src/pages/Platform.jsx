@@ -6,8 +6,8 @@ import { useFetch } from '../lib/hooks.js';
 import { cap, fdate, money, today } from '../lib/format.js';
 import { Alert, Badge, Button, Card, ErrorBox, FormModal, Input, Loading, PageHead, Select, Stat, Table, Tabs, Textarea, useConfirm, useToast } from '../components/ui.jsx';
 
-const PATHS = { features: '/features', costs: '/costs', announcements: '/announcements' };
-const TITLES = { features: ['Screens per school', 'Choose which features each school sees in its application. Changes apply within seconds.'], costs: ['Costs & expenses', 'What it costs to run each school, and who pays: VIDYORA or the school.'], announcements: ['Flyers & notices', 'Share a flyer, a 5-10 second video or an important notice with your schools for a limited time.'] };
+const PATHS = { features: '/features', costs: '/costs', announcements: '/announcements', enquiries: '/enquiries' };
+const TITLES = { features: ['Screens per school', 'Choose which features each school sees in its application. Changes apply within seconds.'], costs: ['Costs & expenses', 'What it costs to run each school, and who pays: VIDYORA or the school.'], enquiries: ['Website enquiries', 'Messages sent through the contact form on the public website.'], announcements: ['Flyers & notices', 'Share a flyer, a 5-10 second video or an important notice with your schools for a limited time.'] };
 
 const Switch = ({ on, onChange, label }) => <span className="switch"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} aria-label={label} /><span /></span>;
 
@@ -172,8 +172,25 @@ function Announcements() {
   </>;
 }
 
+/* ------------------------------------------------------------------ website enquiries */
+function Enquiries() {
+  const toast = useToast(); const [status, setStatus] = useState('');
+  const d = useFetch(`/platform/enquiries${status ? `?status=${status}` : ''}`, [status]);
+  const set = async (id, st) => { try { await api.post(`/platform/enquiries/${id}`, { status: st }); d.reload(); } catch (e) { toast(e.message, 'bad'); } };
+  const cols = [
+    { title: 'Received', key: 'created_at', render: (r) => fdate(r.created_at), nowrap: true },
+    { title: 'From', render: (r) => <div><b>{r.name}</b><div className="muted"><a href={`mailto:${r.email}`}>{r.email}</a>{r.phone ? ` · ${r.phone}` : ''}</div></div> },
+    { title: 'About', render: (r) => <div><Badge>{r.topic}</Badge> {r.organisation || ''}<div className="muted">{[r.role, r.students].filter(Boolean).join(' · ')}</div></div> },
+    { title: 'Message', render: (r) => <div style={{ maxWidth: 420, whiteSpace: 'pre-wrap' }}>{r.message}</div> },
+    { title: 'Status', render: (r) => <select className="input" value={r.status} onChange={(e) => set(r.id, e.target.value)} aria-label="Status">{['new', 'contacted', 'closed', 'spam'].map((s) => <option key={s} value={s}>{cap(s)}</option>)}</select> },
+  ];
+  return <Card title={`Enquiries${d.data?.new_count ? ` (${d.data.new_count} new)` : ''}`} action={<Select value={status} onChange={setStatus} placeholder="All (no spam)" options={['new', 'contacted', 'closed', 'spam'].map((s) => ({ value: s, label: cap(s) }))} />} pad={false}>
+    {d.error ? <ErrorBox error={d.error} /> : <Table columns={cols} rows={d.data?.rows} loading={d.loading && !d.data} empty="No enquiries yet" />}
+  </Card>;
+}
+
 export default function Platform({ tab = 'features' }) {
   const nav = useNavigate(); const [t, s] = TITLES[tab];
-  return <><PageHead title={t} sub={s} /><div style={{ marginBottom: 16 }}><Tabs value={tab} onChange={(id) => nav(PATHS[id])} tabs={[{ id: 'features', label: 'Screens' }, { id: 'costs', label: 'Costs' }, { id: 'announcements', label: 'Flyers & notices' }]} /></div>
-    {tab === 'features' && <Features />}{tab === 'costs' && <Costs />}{tab === 'announcements' && <Announcements />}</>;
+  return <><PageHead title={t} sub={s} /><div style={{ marginBottom: 16 }}><Tabs value={tab} onChange={(id) => nav(PATHS[id])} tabs={[{ id: 'features', label: 'Screens' }, { id: 'costs', label: 'Costs' }, { id: 'announcements', label: 'Flyers & notices' }, { id: 'enquiries', label: 'Enquiries' }]} /></div>
+    {tab === 'features' && <Features />}{tab === 'costs' && <Costs />}{tab === 'announcements' && <Announcements />}{tab === 'enquiries' && <Enquiries />}</>;
 }

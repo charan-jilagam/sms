@@ -12,12 +12,13 @@ import { studentAccess, ownClassOrAdmin, childIds, teacherClasses } from '../uti
 import { gradeOf, PASS_PERCENT } from '../utils/grade.js';
 import { uploadRoot, uploadRootOf } from '../utils/paths.js';
 import { config } from '../config.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
 
 // ---------------------------------------------------------------- exams
-r.get('/exams', ah((req, res) => {
+r.get('/exams', cached({ ttl: 30 }), ah((req, res) => {
   const where = []; const p = [];
   if (req.query.class_id) { where.push('e.class_id = ?'); p.push(Number(req.query.class_id)); }
   if (req.user.role === 'parent' || req.user.role === 'student') {
@@ -96,7 +97,7 @@ r.put('/exams/:id/marks', requireRole('admin', 'teacher'), ah((req, res) => {
 }));
 
 // ------------------------------------------------ result card (published only for families)
-r.get('/results/student/:id', ah((req, res) => {
+r.get('/results/student/:id', cached({ ttl: 30 }), ah((req, res) => {
   const { student, level } = studentAccess(req.user, req.params.id);
   const family = level === 'family';
   const exams = all(`SELECT e.* FROM exams e WHERE e.class_id = ? ${family ? 'AND e.published = 1' : ''} ORDER BY e.start_date DESC, e.id DESC`, student.class_id);
@@ -132,7 +133,7 @@ const PAPER = `SELECT p.id, p.title, p.class_id, p.subject_id, p.exam_id, p.file
   FROM papers p JOIN classes c ON c.id = p.class_id LEFT JOIN subjects s ON s.id = p.subject_id LEFT JOIN users u ON u.id = p.uploaded_by`;
 const released = "p.visible_to_students = 1 AND (p.release_at IS NULL OR p.release_at <= datetime('now'))";
 
-r.get('/papers', ah((req, res) => {
+r.get('/papers', cached({ ttl: 30 }), ah((req, res) => {
   const where = []; const p = [];
   if (req.query.class_id) { where.push('p.class_id = ?'); p.push(Number(req.query.class_id)); }
   if (req.user.role === 'parent' || req.user.role === 'student') {

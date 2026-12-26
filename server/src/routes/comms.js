@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { uploadRoot } from '../utils/paths.js';
 import { detectImage } from '../utils/photo.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
@@ -29,7 +30,7 @@ const AUD = { admin: ['all', 'staff', 'parents', 'students', 'drivers', 'class']
 // ================================================================== NOTICES / EVENTS / HOLIDAYS
 const ANN = `SELECT a.id, a.kind, a.title, a.body, a.start_date, a.end_date, a.audience, a.class_id, a.pinned, a.created_by, a.created_at, (a.poster_path IS NOT NULL) AS has_poster, u.name AS author, c.name || '-' || c.section AS class_label FROM announcements a LEFT JOIN users u ON u.id = a.created_by LEFT JOIN classes c ON c.id = a.class_id`;
 
-r.get('/announcements', ah((req, res) => {
+r.get('/announcements', cached({ ttl: 20 }), ah((req, res) => {
   const where = []; const p = [];
   if (req.user.role !== 'admin') {
     const aud = AUD[req.user.role].filter((x) => x !== 'class');
@@ -41,7 +42,7 @@ r.get('/announcements', ah((req, res) => {
   res.json({ rows: all(`${ANN} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.pinned DESC, a.start_date DESC, a.id DESC LIMIT 200`, ...p) });
 }));
 
-r.get('/calendar', ah((req, res) => {
+r.get('/calendar', cached({ ttl: 30 }), ah((req, res) => {
   const month = String(req.query.month || today().slice(0, 7));
   if (!/^\d{4}-\d{2}$/.test(month)) throw bad('month must be YYYY-MM');
   const first = `${month}-01`, last = addDays(`${new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 1)).toISOString().slice(0, 7)}-01`, -1);
@@ -144,7 +145,7 @@ r.post('/broadcast', requireRole('admin', 'teacher'), ah((req, res) => {
 // ================================================================== DIARY
 const DIARY = `SELECT d.*, s.name AS subject, u.name AS author, c.name || '-' || c.section AS class_label FROM diary d
   LEFT JOIN subjects s ON s.id = d.subject_id LEFT JOIN users u ON u.id = d.created_by JOIN classes c ON c.id = d.class_id`;
-r.get('/diary', ah((req, res) => {
+r.get('/diary', cached({ ttl: 15 }), ah((req, res) => {
   const where = []; const p = [];
   if (req.user.role === 'admin') { if (req.query.class_id) { where.push('d.class_id = ?'); p.push(Number(req.query.class_id)); } }
   else if (['teacher', 'parent', 'student'].includes(req.user.role)) {
@@ -179,7 +180,7 @@ function ticketAccess(user, t) {
   if (user.role === 'parent' || user.role === 'student') return childIds(user).includes(t.student_id);
   return false;
 }
-r.get('/tickets', ah((req, res) => {
+r.get('/tickets', cached({ ttl: 15 }), ah((req, res) => {
   const where = []; const p = [];
   if (req.user.role === 'parent' || req.user.role === 'student') { const kids = childIds(req.user); where.push(`t.student_id IN (${kids.map(() => '?').join(',') || 'NULL'})`); p.push(...kids); }
   else if (req.user.role === 'teacher') { const ct = teacherClasses(req.user.id).ct; where.push(`(t.assigned_to = ? OR t.student_id IN (SELECT id FROM students WHERE class_id IN (${ct.map(() => '?').join(',') || 'NULL'})))`); p.push(req.user.id, ...ct); }
@@ -234,7 +235,7 @@ function canSeeCommunity(user, classId) {
   if (classId == null || user.role === 'admin') return true;
   return myClassIds(user).includes(classId);
 }
-r.get('/community', ah((req, res) => {
+r.get('/community', cached({ ttl: 15 }), ah((req, res) => {
   if (req.user.role === 'driver' || req.user.role === 'finance') throw forbidden();
   const cls = req.user.role === 'admin' ? null : myClassIds(req.user);
   const where = []; const p = [];
@@ -280,7 +281,7 @@ r.delete('/community/:id', ah((req, res) => {
 }));
 
 // ================================================================== NOTIFICATIONS
-r.get('/notifications', ah((req, res) => {
+r.get('/notifications', cached({ ttl: 8 }), ah((req, res) => {
   const rows = all(`SELECT * FROM notifications WHERE user_id = ? ${req.query.unread === '1' ? 'AND is_read = 0' : ''} ORDER BY id DESC LIMIT 100`, req.user.id);
   res.json({ rows, unread: get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', req.user.id).n });
 }));

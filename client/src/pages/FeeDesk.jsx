@@ -49,6 +49,7 @@ function Dues({ isTeacher }) {
         {isTeacher && cls && <Button icon={BellRing} onClick={() => setRem({ name: 'whole class', what: 'A reminder goes to the parents of every student of this class who has fees due', body: { class_id: Number(cls) } })}>Remind class</Button>}
       </div>
       <ErrorBox error={error} retry={reload} />
+      {data?.truncated && <Alert tone="info">Showing the {data.limit} students with the highest dues, out of {data.total_rows}. Pick a class or search to narrow the list; the totals above and the CSV cover everyone.</Alert>}
       <Card pad={false}>
         <Table loading={loading} rows={rows} rowKey="student_id" empty="No dues. Everyone is up to date." columns={[
           { title: '', render: (r) => <input type="checkbox" aria-label={`Select ${r.name}`} checked={sel.includes(r.student_id)} onChange={() => toggle(r.student_id)} /> },

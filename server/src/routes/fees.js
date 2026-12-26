@@ -12,6 +12,7 @@ import { branding } from '../utils/brand.js';
 import { amountInWords } from '../utils/words.js';
 import { gateway, newOrderRef } from '../utils/gateway.js';
 import { sendRows } from '../utils/csv.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
@@ -19,7 +20,7 @@ const staff = requireRole('admin', 'finance');
 const METHODS = ['cash', 'upi', 'card', 'netbanking', 'cheque', 'online'];
 
 // -------------------------------------------------------------- fee structure
-r.get('/structures', ah((req, res) => {
+r.get('/structures', cached({ ttl: 30 }), ah((req, res) => {
   const where = []; const p = [];
   if (req.query.class_id) { where.push('f.class_id = ?'); p.push(Number(req.query.class_id)); }
   if (!['admin', 'finance'].includes(req.user.role)) {
@@ -142,7 +143,7 @@ r.delete('/concessions/:id', staff, ah((req, res) => {
 }));
 
 // -------------------------------------------------------------------- invoices
-r.get('/invoices', ah((req, res) => {
+r.get('/invoices', cached({ ttl: 15 }), ah((req, res) => {
   const { limit, offset } = paginate(req, { max: 500 });
   const vis = visibleStudents(req.user);
   const bs = branchSql(req, 's.branch_id');
@@ -225,7 +226,7 @@ r.post('/payments/:id/refund', requireRole('admin'), ah((req, res) => {
   audit(req, 'refund_payment', 'payment', p.id, { reason: req.body.reason, amount: p.amount }); res.json({ ok: true });
 }));
 
-r.get('/payments', ah((req, res) => {
+r.get('/payments', cached({ ttl: 15 }), ah((req, res) => {
   const { limit, offset } = paginate(req, { max: 500 });
   const vis = visibleStudents(req.user);
   const bs = branchSql(req, 's.branch_id');
@@ -286,11 +287,14 @@ function duesRows(req) {
     .map((x) => ({ ...x, billed: money(x.billed), paid: money(x.paid), outstanding: money(x.outstanding), overdue: money(x.overdue) }));
   return req.query.only === 'overdue' ? rows.filter((x) => x.overdue > 0) : req.query.only === 'outstanding' ? rows.filter((x) => x.outstanding > 0) : rows;
 }
-r.get('/dues', ah((req, res) => {
+r.get('/dues', cached({ ttl: 30 }), ah((req, res) => {
   const rows = duesRows(req);
   if (req.query.format === 'csv') return sendRows(req, res, rows, 'fee-dues');
   const sum = (k) => money(rows.reduce((a, b) => a + b[k], 0));
-  res.json({ rows, totals: { billed: sum('billed'), paid: sum('paid'), outstanding: sum('outstanding'), overdue: sum('overdue'), students_with_dues: rows.filter((x) => x.outstanding > 0).length, students_overdue: rows.filter((x) => x.overdue > 0).length } });
+  // Totals cover every student; the list itself is capped (default 500, sorted worst-first) so a big school's screen stays fast. The CSV is complete.
+  const limit = Math.min(5000, Math.max(1, parseInt(req.query.limit, 10) || 500));
+  res.json({ rows: rows.slice(0, limit), total_rows: rows.length, truncated: rows.length > limit, limit,
+    totals: { billed: sum('billed'), paid: sum('paid'), outstanding: sum('outstanding'), overdue: sum('overdue'), students_with_dues: rows.filter((x) => x.outstanding > 0).length, students_overdue: rows.filter((x) => x.overdue > 0).length } });
 }));
 
 // ------------------------------------------------------------- reminders to parents about late fees
@@ -343,7 +347,7 @@ r.get('/reminders', ah((req, res) => {
 }));
 
 // ------------------------------------------------------------- transactions & status (counter payments + online orders)
-r.get('/transactions', staff, ah((req, res) => {
+r.get('/transactions', staff, cached({ ttl: 15 }), ah((req, res) => {
   const bs = branchSql(req, 's.branch_id'); const p = [...bs.params, ...bs.params];
   const where = []; const cond = (col, v) => { where.push([col, v]); };
   if (req.query.from) cond('d >= ?', req.query.from); if (req.query.to) cond('d <= ?', req.query.to);
@@ -361,7 +365,7 @@ r.get('/transactions', staff, ah((req, res) => {
 }));
 
 // ------------------------------------------------------------------- ledger (student account)
-r.get('/ledger/:studentId', ah((req, res) => {
+r.get('/ledger/:studentId', cached({ ttl: 15 }), ah((req, res) => {
   const { student } = studentAccess(req.user, req.params.studentId);
   const all_ = req.query.from === 'all';
   const to = date(req.query.to || today(), 'to');

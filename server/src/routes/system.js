@@ -12,6 +12,7 @@ import { renameSchoolInRegistry, platform } from '../db/tenants.js';
 import { viewFor } from '../utils/features.js';
 import { branding, saveLogo, removeLogo, imageField } from '../utils/brand.js';
 import { JOBS, runJob, jobStatus } from '../jobs/index.js';
+import { cached } from '../utils/cache.js';
 
 const r = Router();
 r.use(authenticate);
@@ -32,7 +33,7 @@ const KEYS = ['school_name', 'school_tagline', 'school_address', 'school_phone',
   'late_fee_percent', 'reminder_days_before', 'fiscal_start_month', 'timezone', 'leave_year_start_month', 'late_marks_for_half_day'];
 // Keys every signed-in user may read (the rest - and every "secret." key - is administrator-only).
 const OPEN_KEYS = ['school_name', 'school_tagline', 'school_address', 'school_phone', 'school_email', 'principal_name', 'registration_no', 'website', 'brand_color', 'currency', 'academic_year', 'timezone'];
-r.get('/settings', ah((req, res) => {
+r.get('/settings', cached({ ttl: 30 }), ah((req, res) => {
   const rows = all("SELECT key, value FROM settings WHERE key NOT LIKE 'secret.%'").filter((x) => req.user.role === 'admin' || OPEN_KEYS.includes(x.key));
   const out = Object.fromEntries(rows.map((x) => [x.key, x.value]));
   const b = branding(); out.logo_url = b.logo_url; out.school_code = req.tenant.code;
@@ -85,7 +86,7 @@ r.delete('/id-templates/:id', requireRole('admin'), ah((req, res) => {
 }));
 
 // ---- audit trail
-r.get('/audit', requireRole('admin'), ah((req, res) => {
+r.get('/audit', requireRole('admin'), cached({ ttl: 20 }), ah((req, res) => {
   const { limit, offset } = paginate(req, { max: 200, def: 50 });
   const where = []; const p = [];
   if (req.query.q) { where.push('(action LIKE ? OR user_name LIKE ? OR entity LIKE ? OR details LIKE ?)'); const l = `%${req.query.q}%`; p.push(l, l, l, l); }

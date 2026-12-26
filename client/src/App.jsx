@@ -7,7 +7,8 @@ import { Loading } from './components/ui.jsx';
 import Login from './pages/Login.jsx';
 import { Suspense } from 'react';
 import ResetPassword from './pages/ResetPassword.jsx';
-import Landing from './pages/Landing.jsx';
+import SiteApp from './site/SiteApp.jsx';
+import { SITE_PATHS } from './site/content.js';
 import Apply, { Track } from './pages/Apply.jsx';
 import { FeaturesProvider, useFeatures } from './lib/features.jsx';
 
@@ -53,6 +54,7 @@ const MyAttendance = P(() => import('./pages/MyAttendance.jsx'));
 const HRLetters = P(() => import('./pages/HRLetters.jsx'));
 const Kiosk = P(() => import('./pages/Kiosk.jsx'));
 const Platform = P(() => import('./pages/Platform.jsx'));
+const Help = P(() => import('./pages/Help.jsx'));
 
 const ALL = ['admin', 'teacher', 'finance', 'parent', 'student', 'driver'];
 const STAFF = ['admin', 'teacher'];
@@ -105,13 +107,13 @@ export default function App() {
   if (!user) {
     // Pages anyone can open: the landing page, the admission form and its tracker, then the sign-in page for everything else.
     if (PUBLIC_PATHS.includes(loc.pathname)) return <ResetPassword />;
-    if (loc.pathname === '/') return <Landing />;
+    if (SITE_PATHS.includes(loc.pathname.replace(/\/+$/, '') || '/')) return <SiteApp />;
     if (loc.pathname === '/apply') return <Apply />;
     if (loc.pathname === '/apply/track') return <Track />;
     return <Login />;
   }
   if (user.role === 'superadmin') return (
-    <Routes><Route element={<Layout />}><Route index element={<Schools />} /><Route path="features" element={<Platform tab="features" />} /><Route path="costs" element={<Platform tab="costs" />} /><Route path="announcements" element={<Platform tab="announcements" />} /><Route path="*" element={<Navigate to="/" replace />} /></Route></Routes>
+    <Routes><Route element={<Layout />}><Route index element={<Schools />} /><Route path="features" element={<Platform tab="features" />} /><Route path="costs" element={<Platform tab="costs" />} /><Route path="announcements" element={<Platform tab="announcements" />} /><Route path="enquiries" element={<Platform tab="enquiries" />} /><Route path="help" element={<Help />} /><Route path="*" element={<Navigate to="/" replace />} /></Route></Routes>
   );
   if (user.must_change_password) return (
     <ChildProvider><Routes><Route element={<Layout />}><Route path="*" element={<Profile forced />} /></Route></Routes></ChildProvider>
@@ -164,6 +166,7 @@ export default function App() {
             {R('backups', <System tab="backups" />, ['admin'])}
             {R('outbox', <System tab="outbox" />, ['admin'])}
             {R('platform-charges', <System tab="charges" />, ['admin'])}
+            {R('help', <Help />)}
             {R('notifications', <Notifications />)}
             {R('profile', <Profile />)}
             <Route path="*" element={<Navigate to="/" replace />} />

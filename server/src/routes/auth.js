@@ -10,6 +10,7 @@ import { audit } from '../utils/audit.js';
 import { notifyAdmins } from '../utils/notify.js';
 import { queueEmail, passwordResetEmail, passwordChangedEmail } from '../utils/mail.js';
 import { config } from '../config.js';
+import { verifyPassword } from '../utils/password.js';
 
 const r = Router();
 export const tempPassword = () => crypto.randomBytes(6).toString('base64url').slice(0, 9) + '#7';
@@ -44,7 +45,7 @@ const tooMany = () => Object.assign(new Error('Too many attempts. Try again in a
  * Sign in. `school` (the school code) picks the school; it can be left out when the installation has a single school.
  * Group owners sign in without a school and get a console token.
  */
-r.post('/login', ah((req, res) => {
+r.post('/login', ah(async (req, res) => {
   const identifier = str(req.body.identifier, 'Email / mobile / admission no', { max: 120 });
   const password = str(req.body.password, 'Password', { max: 200 });
   const code = schoolCodeOf(req);
@@ -53,7 +54,7 @@ r.post('/login', ah((req, res) => {
   if (!code || code === 'platform') {
     const pa = platform().prepare("SELECT * FROM platform_admins WHERE email = ? COLLATE NOCASE AND status = 'active'").get(identifier.trim());
     if (pa) {
-      if (!bcrypt.compareSync(password, pa.password_hash)) { markFail(key); throw unauthorized('Invalid credentials'); }
+      if (!(await verifyPassword(password, pa.password_hash))) { markFail(key); throw unauthorized('Invalid credentials'); }
       fails.delete(key);
       return res.json({ token: signPlatformToken(pa), user: { id: pa.id, name: pa.name, email: pa.email, role: 'superadmin', status: 'active', must_change_password: false } });
     }
@@ -63,9 +64,10 @@ r.post('/login', ah((req, res) => {
   if (!chosen) throw bad('Please choose your school');
   const tenant = tenantFor(chosen);
   if (!tenant) { markFail(key); throw unauthorized('Invalid credentials'); }
+  const u = runInTenant(tenant, () => findLoginUser(identifier));
+  // The slow bcrypt check runs on a worker thread so a burst of sign-ins cannot freeze every other request.
+  if (!u || !(await verifyPassword(password, u.password_hash))) { markFail(key); throw unauthorized('Invalid credentials'); }
   return runInTenant(tenant, () => {
-    const u = findLoginUser(identifier);
-    if (!u || !bcrypt.compareSync(password, u.password_hash)) { markFail(key); throw unauthorized('Invalid credentials'); }
     if (u.status === 'pending') throw forbidden('Your account is awaiting admin approval.');
     if (u.status === 'rejected') throw forbidden('Your registration was not approved. Please contact the school.');
     if (u.status === 'inactive') throw forbidden('Your account is deactivated. Please contact the school office.');
